@@ -720,6 +720,7 @@ export class MatchService {
   }
   private static async changeScoreInner(matchId: string, team: TeamId, delta: 1 | -1 = 1, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
     const outcome = await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return { idempotent: true as const };
       const match = await this.requireMatch(tx, matchId);
       let result: any;
@@ -794,6 +795,7 @@ export class MatchService {
     const actionUpper = action.toUpperCase();
     const statKey = ACTION_STAT_MAP[actionUpper];
     const outcome = await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return { idempotent: true as const };
       const match = await this.requireMatch(tx, matchId);
       if (match.status === 'COMPLETED' || match.status === 'CANCELLED') throw new AppError('Match is not active', 400);
@@ -846,6 +848,7 @@ export class MatchService {
   }
   private static async callTimeoutInner(matchId: string, team: TeamId, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
     const idem = await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return true;
       const match = await this.requireMatch(tx, matchId);
       if (['SCHEDULED','READY'].includes(match.status)) throw new AppError('Match not live', 400);
@@ -869,6 +872,7 @@ export class MatchService {
   }
   private static async recordSubstitutionInner(matchId: string, body: { team: TeamId; out?: string; in?: string; playerOutId?: string; playerInId?: string }, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
     const idem = await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return true;
       const match = await this.requireMatch(tx, matchId);
       if (['SCHEDULED','READY'].includes(match.status)) throw new AppError('Match not live', 400);
