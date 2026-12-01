@@ -36,11 +36,16 @@ async function waitForScore(page: Page, side: 'A' | 'B', target: number, timeout
     .toBe(target);
 }
 
-/** Taps `count` times as fast as the browser can dispatch click events. */
+/**
+ * Taps `count` times at roughly 10 taps/second. The cadence is deliberately
+ * above the 80ms same-tap de-dupe window: every tap is a distinct intent and
+ * none of them may be dropped.
+ */
 async function rapidTap(page: Page, side: 'A' | 'B', count: number, delta: 1 | -1) {
   const btn = delta === 1 ? plusButton(page, side) : minusButton(page, side);
   for (let i = 0; i < count; i++) {
     await btn.dispatchEvent('click');
+    await page.waitForTimeout(98);
   }
 }
 
