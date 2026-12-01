@@ -1,13 +1,26 @@
 import { Request, Response, NextFunction } from 'express';
 import { MatchService } from '../services/match.service.js';
-import { ApiResponse, MatchStatus } from '@qwesie/shared';
+import { ApiResponse, MatchStatus, MutationAck } from '@qwesie/shared';
 
-function sendState(res: Response, state: any, message?: string) {
+function buildAck(state: any, body: any): MutationAck {
+  const source = body || {};
+  const ids: string[] = [];
+  if (typeof source.clientEventId === 'string' && source.clientEventId) ids.push(source.clientEventId);
+  const seq = Number(source.clientSeq);
+  return {
+    revision: Number(state?.revision ?? 0),
+    ackedClientEventIds: ids,
+    ...(Number.isFinite(seq) ? { clientSeq: seq } : {}),
+  };
+}
+
+function sendState(res: Response, state: any, message?: string, ack?: MutationAck) {
   const response: ApiResponse = {
     success: true,
     data: state,
     message,
     timestamp: new Date().toISOString(),
+    ...(ack ? { ack } : {}),
   };
   res.json(response);
 }
@@ -66,7 +79,7 @@ export class MatchController {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const { team, delta, clientEventId } = req.body;
       const state = await MatchService.changeScore(matchId, team, delta ?? 1, { clientEventId, actorUserId: req.user?.id });
-      sendState(res, state, 'Point updated');
+      sendState(res, state, 'Point updated', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -77,7 +90,7 @@ export class MatchController {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const { team, action, playerId, assistPlayerId, clientEventId } = req.body;
       const state = await MatchService.recordAction(matchId, team, action, { playerId, assistPlayerId, clientEventId, actorUserId: req.user?.id });
-      sendState(res, state, `Action ${action} recorded`);
+      sendState(res, state, `Action ${action} recorded`, buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -88,7 +101,7 @@ export class MatchController {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const { team, clientEventId } = req.body;
       const state = await MatchService.callTimeout(matchId, team, { clientEventId, actorUserId: req.user?.id });
-      sendState(res, state, `Timeout called for Team ${team}`);
+      sendState(res, state, `Timeout called for Team ${team}`, buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -98,7 +111,7 @@ export class MatchController {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const state = await MatchService.recordSubstitution(matchId, req.body, { clientEventId: req.body?.clientEventId, actorUserId: req.user?.id });
-      sendState(res, state, 'Substitution recorded');
+      sendState(res, state, 'Substitution recorded', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -108,7 +121,7 @@ export class MatchController {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const state = await MatchService.undoLastEvent(matchId, { clientEventId: req.body?.clientEventId, actorUserId: req.user?.id });
-      sendState(res, state, 'Last event undone');
+      sendState(res, state, 'Last event undone', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -118,7 +131,7 @@ export class MatchController {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const state = await MatchService.attributeEvent(matchId, req.params.eventId, req.body || {}, req.user?.id);
-      sendState(res, state, 'Event attribution updated');
+      sendState(res, state, 'Event attribution updated', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -128,7 +141,7 @@ export class MatchController {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const state = await MatchService.endSet(matchId, req.body || {});
-      sendState(res, state, 'Set completed');
+      sendState(res, state, 'Set completed', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -138,7 +151,7 @@ export class MatchController {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const state = await MatchService.startSet(matchId, req.body || {});
-      sendState(res, state, 'Set started');
+      sendState(res, state, 'Set started', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -148,7 +161,7 @@ export class MatchController {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const state = await MatchService.applySetup(matchId, req.body);
-      sendState(res, state, 'Match setup updated');
+      sendState(res, state, 'Match setup updated', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -158,7 +171,7 @@ export class MatchController {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const state = await MatchService.updateInfo(matchId, req.body);
-      sendState(res, state, 'Match info updated');
+      sendState(res, state, 'Match info updated', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -169,7 +182,7 @@ export class MatchController {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
       const { status, reason } = req.body as { status: MatchStatus; reason?: string };
       const state = await MatchService.setStatus(matchId, status, reason);
-      sendState(res, state, `Match status set to ${status}`);
+      sendState(res, state, `Match status set to ${status}`, buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -196,7 +209,7 @@ export class MatchController {
   static async goLive(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const state = await MatchService.goLive(req.params.id);
-      sendState(res, state, 'Match is LIVE');
+      sendState(res, state, 'Match is LIVE', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -215,7 +228,7 @@ export class MatchController {
     try {
       const players = Array.isArray(req.body) ? req.body : (req.body?.players || []);
       const state = await MatchService.replaceRoster(req.params.id, req.params.side, players);
-      sendState(res, state, 'Roster updated');
+      sendState(res, state, 'Roster updated', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -224,7 +237,7 @@ export class MatchController {
   static async copyRoster(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const state = await MatchService.copyRosterFrom(req.params.id, req.params.side, req.params.otherMatchId);
-      sendState(res, state, 'Roster copied');
+      sendState(res, state, 'Roster copied', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -234,7 +247,7 @@ export class MatchController {
     try {
       const setNumber = Number(req.params.setNumber);
       const state = await MatchService.setLineup(req.params.id, req.params.side, setNumber, req.body || {});
-      sendState(res, state, 'Lineup updated');
+      sendState(res, state, 'Lineup updated', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }
@@ -280,7 +293,7 @@ export class MatchController {
   static async resetMatch(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const state = await MatchService.resetMatch(req.params.id);
-      sendState(res, state, 'Match reset to 0-0');
+      sendState(res, state, 'Match reset to 0-0', buildAck(state, req.body));
     } catch (error) {
       next(error);
     }

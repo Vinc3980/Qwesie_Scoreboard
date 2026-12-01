@@ -62,9 +62,10 @@ export function useOutputStream(opts: { matchId?: string; court?: string; debug?
     const applyMatch = (next: MatchState) => {
       if (!next) return;
       const nextRev = (next as any).revision ?? 0;
-      if (revRef.current > nextRev && activeMatchId && next.id === activeMatchId) return;
+      if (revRef.current > nextRev && activeMatchId && next.id === activeMatchId) return; // never regress
       revRef.current = Math.max(revRef.current, nextRev);
-      setMatch(next);
+      // Skip the re-render when the poll returns the revision we already have.
+      setMatch((prev) => (prev && prev.id === next.id && ((prev as any).revision ?? 0) === nextRev ? prev : next));
       setLastGoodAt(Date.now());
       setLastSnapshotAt(Date.now());
       setLastError(null);

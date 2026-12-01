@@ -1,12 +1,11 @@
-import { useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { matchApi } from '../services/api.js';
 import { getSocket } from '../services/socket.js';
 import {
   MatchState,
   MatchStatePatch,
   SOCKET_EVENTS,
-  applyMatchStatePatch,
   PointMutationInput,
   ActionMutationInput,
   TimeoutMutationInput,
@@ -15,35 +14,61 @@ import {
   MatchInfoInput,
 } from '@qwesie/shared';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { matchStateStore, PendingOp } from '../stores/matchStateStore.js';
+import { useMatchStore } from './useMatchStore.js';
+import { enqueueMatchOp } from './useMatchOps.js';
 
+const uuid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+type StatusInput = 'LIVE' | 'PAUSED' | 'SUSPENDED' | 'READY' | 'SCHEDULED';
+
+/**
+ * Shared match hook.
+ *
+ * All screens read from `matchStateStore`, so a tap shown as 17 on one console
+ * stays 17 everywhere until the server confirms it. Socket snapshots, patches,
+ * polls and HTTP responses are only accepted when their revision is not older
+ * than the store's current one.
+ */
 export function useMatch(matchId?: string) {
   const queryClient = useQueryClient();
   const notify = useNotification();
   const socket = getSocket();
 
-  // Fetch current or specific match
   const query = useQuery({
     queryKey: ['match', matchId || 'current'],
     queryFn: () => (matchId ? matchApi.getMatchById(matchId) : matchApi.getCurrentMatch()),
     refetchInterval: false, // We rely on real-time Socket.IO push
   });
 
-  // Socket.IO synchronization
+  const resolvedId = query.data?.id || matchId || '';
+  const { display, snapshot, pendingCount, isPending } = useMatchStore(resolvedId || undefined);
+
+  // Seed the store from the initial GET (revision-gated, so it cannot regress).
+  // Skip objects we mirrored into the cache ourselves: those already carry the
+  // optimistic pending ops and re-ingesting them would count them twice.
   useEffect(() => {
-    const activeId = query.data?.id || matchId;
-    if (activeId) socket.emit(SOCKET_EVENTS.MATCH_JOIN, activeId);
+    if (!query.data?.id) return;
+    if (display && query.data === display) return;
+    matchStateStore.ingestState(query.data.id, query.data);
+  }, [query.data, display]);
+
+  // Mirror the merged display into the query cache for legacy read-only screens.
+  useEffect(() => {
+    if (!display?.id) return;
+    queryClient.setQueryData(['match', matchId || 'current'], display);
+    queryClient.setQueryData(['match', display.id], display);
+  }, [display, matchId, queryClient]);
+
+  // Socket.IO synchronization → store only.
+  useEffect(() => {
+    if (resolvedId) socket.emit(SOCKET_EVENTS.MATCH_JOIN, resolvedId);
 
     const handleState = (state: MatchState) => {
-      if (!state?.id) return;
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      queryClient.setQueryData(['match', state.id], state);
+      if (state?.id) matchStateStore.ingestState(state.id, state);
     };
     const handlePatch = (patch: MatchStatePatch) => {
-      if (!patch?.id) return;
-      const keys = [['match', matchId || 'current'], ['match', patch.id]];
-      for (const key of keys) {
-        queryClient.setQueryData<MatchState>(key as any, (prev) => (prev ? applyMatchStatePatch(prev, patch) : prev));
-      }
+      if (patch?.id) matchStateStore.ingestPatch(patch.id, patch);
     };
     const handleError = (data: { message: string }) => notify.error(data.message);
 
@@ -51,178 +76,93 @@ export function useMatch(matchId?: string) {
     socket.on(SOCKET_EVENTS.MATCH_STATE_PATCH as any, handlePatch);
     socket.on(SOCKET_EVENTS.MATCH_ERROR, handleError);
     return () => {
-      if (activeId) socket.emit(SOCKET_EVENTS.MATCH_LEAVE, activeId);
+      if (resolvedId) socket.emit(SOCKET_EVENTS.MATCH_LEAVE, resolvedId);
       socket.off(SOCKET_EVENTS.MATCH_STATE, handleState);
       socket.off(SOCKET_EVENTS.MATCH_STATE_PATCH as any, handlePatch);
       socket.off(SOCKET_EVENTS.MATCH_ERROR, handleError);
     };
-  }, [matchId, query.data?.id, queryClient, notify, socket]);
+  }, [resolvedId, notify, socket]);
 
-  const activeKey = ['match', matchId || 'current'] as const;
-  const snapshot = () => queryClient.getQueryData<MatchState>(activeKey as any);
-  const restore = (prev?: MatchState) => { if (prev) { queryClient.setQueryData(activeKey as any, prev); queryClient.setQueryData(['match', prev.id], prev); } };
+  const enqueue = useCallback(
+    (partial: Omit<PendingOp, 'clientEventId' | 'clientSeq' | 'createdAt'>) => {
+      if (!resolvedId) return Promise.reject(new Error('Match not ready'));
+      const op: PendingOp = {
+        ...partial,
+        clientEventId: uuid(),
+        clientSeq: matchStateStore.nextClientSeq(resolvedId),
+        createdAt: Date.now(),
+      };
+      return enqueueMatchOp(resolvedId, op);
+    },
+    [resolvedId],
+  );
 
-  // Mutations - hot path is optimistic for instant console feedback.
-  const pointMutation = useMutation({
-    mutationFn: (data: PointMutationInput) => matchApi.point(data, query.data?.id),
-    onMutate: async (data) => {
-      await queryClient.cancelQueries({ queryKey: activeKey as any });
-      const prev = snapshot();
-      if (prev) {
-        const team = data.team;
-        const delta = data.delta ?? 1;
-        const cur = prev.current_set;
-        const idx = Math.max(0, Math.min(4, cur - 1));
-        const nextScores = { A: [...prev.set_scores.A], B: [...prev.set_scores.B] } as any;
-        nextScores[team][idx] = Math.max(0, (nextScores[team][idx] || 0) + delta);
-        const optimistic: MatchState = {
-          ...prev,
-          teams: {
-            ...prev.teams,
-            [team]: { ...prev.teams[team], score: Math.max(0, (prev.teams[team].score || 0) + delta) },
-          } as any,
-          set_scores: nextScores,
-          server: delta > 0 ? team : prev.server,
-          perf: { ...(prev.perf || {}), source: 'cache' },
-        };
-        queryClient.setQueryData(activeKey as any, optimistic);
-      }
-      return { prev };
-    },
-    onSuccess: (state) => { queryClient.setQueryData(activeKey as any, state); queryClient.setQueryData(['match', state.id], state); },
-    onError: (err: Error, _v, ctx) => { restore(ctx?.prev); notify.error(err.message); },
-  });
+  const fire = useCallback((p: Promise<unknown>) => {
+    void p.catch((err: any) => notify.error(err?.message || 'Action failed'));
+  }, [notify]);
 
-  const actionMutation = useMutation({
-    mutationFn: (data: ActionMutationInput) => matchApi.action(data, query.data?.id),
-    onMutate: async (data) => {
-      await queryClient.cancelQueries({ queryKey: activeKey as any });
-      const prev = snapshot();
-      if (prev) {
-        const scoring = ['KILL','ACE','BLOCK'].includes(String(data.action || '').toUpperCase());
-        const attackErr = String(data.action || '').toUpperCase() === 'ATTACK_ERROR';
-        const team = scoring ? data.team : attackErr ? (data.team === 'A' ? 'B' : 'A') : null;
-        if (team) {
-          const cur = prev.current_set; const idx = Math.max(0, Math.min(4, cur - 1));
-          const nextScores = { A: [...prev.set_scores.A], B: [...prev.set_scores.B] } as any;
-          nextScores[team][idx] = Math.max(0, (nextScores[team][idx] || 0) + 1);
-          const optimistic: MatchState = { ...prev, teams: { ...prev.teams, [team]: { ...prev.teams[team], score: Math.max(0, (prev.teams[team].score || 0) + 1) } } as any, set_scores: nextScores, server: team, perf: { ...(prev.perf || {}), source: 'cache' } };
-          queryClient.setQueryData(activeKey as any, optimistic);
-        }
-      }
-      return { prev };
-    },
-    onSuccess: (state) => { queryClient.setQueryData(activeKey as any, state); queryClient.setQueryData(['match', state.id], state); },
-    onError: (err: Error, _v, ctx) => { restore(ctx?.prev); notify.error(err.message); },
-  });
+  // ---- mutation facade (kept for screens that call `mutations.*`) ----
+  const point = useCallback((data: PointMutationInput) => {
+    fire(enqueue({ key: `pt-${data.team}-${data.delta ?? 1}`, kind: 'point', team: data.team, delta: data.delta ?? 1 }));
+  }, [enqueue, fire]);
 
-  const timeoutMutation = useMutation({
-    mutationFn: (data: TimeoutMutationInput) => matchApi.timeout(data, query.data?.id),
-    onSuccess: (state) => {
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      notify.info(`Timeout called for Team ${state.server}`);
-    },
-    onError: (err: Error) => {
-      notify.error(err.message);
-    },
-  });
+  const action = useCallback((data: ActionMutationInput) => {
+    fire(enqueue({ key: `act-${data.team}-${String(data.action).toUpperCase()}`, kind: 'action', team: data.team, action: data.action }));
+  }, [enqueue, fire]);
 
-  const subMutation = useMutation({
-    mutationFn: (data: SubstitutionMutationInput) => matchApi.substitution(data, query.data?.id),
-    onSuccess: (state) => {
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      notify.success('Substitution recorded');
-    },
-    onError: (err: Error) => {
-      notify.error(err.message);
-    },
-  });
+  const timeout = useCallback((data: TimeoutMutationInput) => {
+    fire(enqueue({ key: `to-${data.team}`, kind: 'timeout', team: data.team }));
+  }, [enqueue, fire]);
 
-  const startSetMutation = useMutation({
-    mutationFn: (data?: { setNumber?: number; servingSide?: 'A' | 'B' }) => matchApi.startSet(query.data?.id, data),
-    onSuccess: (state) => {
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      notify.success(`Set ${state.current_set} started`);
-    },
-    onError: (err: Error) => {
-      notify.error(err.message);
-    },
-  });
+  const substitution = useCallback((data: SubstitutionMutationInput & { playerOutId?: string; playerInId?: string }) => {
+    fire(enqueue({ key: `sub-${data.team}`, kind: 'sub', team: data.team, payload: { playerOutId: data.playerOutId, playerInId: data.playerInId } }));
+  }, [enqueue, fire]);
 
-  const endSetMutation = useMutation({
-    mutationFn: () => matchApi.endSet(query.data?.id),
-    onSuccess: (state) => {
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      if (state.status === 'FINISHED') {
-        const winnerName = state.winner ? state.teams[state.winner].name : 'Winner';
-        notify.success(`Match Finished! ${winnerName} won the match!`);
-      } else {
-        notify.success(`Set ${state.current_set - 1} completed! Set ${state.current_set} starting.`);
-      }
-    },
-    onError: (err: Error) => {
-      notify.error(err.message);
-    },
-  });
+  const startSet = useCallback((data?: { setNumber?: number; servingSide?: 'A' | 'B' }) => {
+    fire(enqueue({ key: 'start-set', kind: 'startSet', payload: data || {} }));
+  }, [enqueue, fire]);
 
-  const setupMutation = useMutation({
-    mutationFn: (data: MatchSetupInput) => matchApi.setup(data, query.data?.id),
-    onSuccess: (state) => {
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      notify.success('Match setup saved');
-    },
-    onError: (err: Error) => {
-      notify.error(err.message);
-    },
-  });
+  const endSet = useCallback((data?: { force?: boolean; reason?: string }) => {
+    fire(enqueue({ key: 'end-set', kind: 'endSet', payload: data || {} }));
+  }, [enqueue, fire]);
 
-  const infoMutation = useMutation({
-    mutationFn: (data: MatchInfoInput) => matchApi.info(data, query.data?.id),
-    onSuccess: (state) => {
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      notify.success('Match information updated');
-    },
-    onError: (err: Error) => {
-      notify.error(err.message);
-    },
-  });
+  const setStatus = useCallback((status: StatusInput) => {
+    fire(enqueue({ key: 'status', kind: 'status', status }));
+  }, [enqueue, fire]);
 
-  const statusMutation = useMutation({
-    mutationFn: (status: 'LIVE' | 'PAUSED' | 'SUSPENDED' | 'READY' | 'SCHEDULED') => matchApi.setStatus(status, query.data?.id),
-    onSuccess: (state) => {
-      queryClient.setQueryData(['match', matchId || 'current'], state);
-      notify.success(`Match status updated: ${statusMutation.variables || 'updated'}`);
-    },
-    onError: (err: Error) => {
-      notify.error(err.message);
-    },
-  });
+  const setup = useCallback((data: MatchSetupInput) => {
+    if (!resolvedId) return;
+    void matchApi.setup(data, resolvedId)
+      .then((res) => { matchStateStore.ingestState(resolvedId, res.state, res.ack.ackedClientEventIds); notify.success('Match setup saved'); })
+      .catch((err: any) => notify.error(err?.message || 'Action failed'));
+  }, [resolvedId, notify]);
+
+  const info = useCallback((data: MatchInfoInput) => {
+    if (!resolvedId) return;
+    void matchApi.info(data, resolvedId)
+      .then((res) => { matchStateStore.ingestState(resolvedId, res.state, res.ack.ackedClientEventIds); notify.success('Match information updated'); })
+      .catch((err: any) => notify.error(err?.message || 'Action failed'));
+  }, [resolvedId, notify]);
 
   return {
-    match: query.data,
+    match: display ?? undefined,
     isLoading: query.isLoading,
     isError: query.isError,
     error: query.error,
+    pendingCount,
+    isPending,
+    store: { display, snapshot },
     mutations: {
-      point: pointMutation.mutate,
-      action: actionMutation.mutate,
-      timeout: timeoutMutation.mutate,
-      substitution: subMutation.mutate,
-      startSet: startSetMutation.mutate,
-      endSet: endSetMutation.mutate,
-      setup: setupMutation.mutate,
-      info: infoMutation.mutate,
-      setStatus: statusMutation.mutate,
-      isPending:
-        pointMutation.isPending ||
-        actionMutation.isPending ||
-        timeoutMutation.isPending ||
-        subMutation.isPending ||
-        startSetMutation.isPending ||
-        endSetMutation.isPending ||
-        setupMutation.isPending ||
-        infoMutation.isPending ||
-        statusMutation.isPending,
+      point,
+      action,
+      timeout,
+      substitution,
+      startSet,
+      endSet,
+      setup,
+      info,
+      setStatus,
+      isPending,
     },
   };
 }

@@ -8,6 +8,8 @@ import { broadcastApi, lineupApi, matchApi, scorebugThemeApi, systemApi } from '
 import { loadSettings } from './SettingsPage.js';
 import { getSocket } from '../services/socket.js';
 import { useMatch } from '../hooks/useMatch.js';
+import { enqueueMatchOp } from '../hooks/useMatchOps.js';
+import { matchStateStore, PendingOp } from '../stores/matchStateStore.js';
 import { Button } from '../components/ui/Button.js';
 import { Modal } from '../components/ui/Modal.js';
 import { Badge } from '../components/ui/Badge.js';
@@ -199,7 +201,7 @@ export const LiveControlPage: React.FC = () => {
   const notify = useNotification();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { match, isLoading, isError, error } = useMatch(id);
+  const { match, isLoading, isError, error, pendingCount } = useMatch(id);
   const socket = getSocket();
   const matchId = match?.id || id || '';
 
@@ -280,7 +282,11 @@ export const LiveControlPage: React.FC = () => {
     queryKey: ['broadcast-sequence', matchId],
     queryFn: () => broadcastApi.getIntroSequence(matchId!),
     enabled: !!matchId,
-    refetchInterval: 1000,
+    // Only poll while an intro sequence is actually playing/paused.
+    refetchInterval: (query) => {
+      const status = (query.state.data as any)?.status;
+      return status === 'running' || status === 'paused' ? 1000 : false;
+    },
   });
 
   useEffect(() => { if (fetchedPreview) setPreviewState({ cue: fetchedPreview.cue || null, version: fetchedPreview.version || 0 }); }, [fetchedPreview]);
@@ -393,55 +399,34 @@ export const LiveControlPage: React.FC = () => {
   useEffect(() => () => { if (selectTimerRef.current) clearTimeout(selectTimerRef.current); if (scorebugDebounceRef.current) clearTimeout(scorebugDebounceRef.current); if (autoSeqTimerRef.current) clearTimeout(autoSeqTimerRef.current); }, []);
 
   const setPending = (k: string, v: PendingState) => setPendingMap(p => ({ ...p, [k]: v }));
-  const debounced = (key: string, ms = 350) => {
+  /**
+   * De-duplicates the twin events a single physical tap can emit (pointerup +
+   * click). This is NOT a rate limit: 80ms is far below any deliberate tap
+   * cadence, so rapid scoring is never dropped.
+   */
+  const sameTap = (key: string, ms = 80) => {
     const now = Date.now();
     const last = lastTapRef.current[key] || 0;
     if (now - last < ms) return false;
     lastTapRef.current[key] = now; return true;
   };
 
-  const enqueue = (op: any) => setQueue(q => [...q, op]);
-  const runOp = useCallback(async (op: any) => {
+  const enqueue = (op: PendingOp) => setQueue(q => [...q, op]);
+  const makeOp = useCallback((partial: Omit<PendingOp, 'clientSeq' | 'createdAt'>): PendingOp => ({
+    ...partial,
+    clientSeq: matchId ? matchStateStore.nextClientSeq(matchId) : 0,
+    createdAt: Date.now(),
+  }), [matchId]);
+
+  // The store applies the optimistic score; the FIFO sender reconciles it.
+  const runOp = useCallback(async (op: PendingOp & { silentError?: boolean }) => {
     if (!matchId) return;
     setPending(op.key, 'pending');
-    const prev = qc.getQueryData<any>(['match', matchId]);
-    const applyOptimistic = () => {
-      if (!prev) return;
-      if (op.kind === 'point') {
-        const team = op.team as TeamKey; const cur = prev.current_set || 1; const idx = Math.max(0, Math.min(4, cur - 1));
-        const delta = op.delta ?? 1;
-        const nextScores = { A: [...(prev.set_scores?.A || [0,0,0,0,0])], B: [...(prev.set_scores?.B || [0,0,0,0,0])] };
-        nextScores[team][idx] = Math.max(0, (nextScores[team][idx] || 0) + delta);
-        qc.setQueryData(['match', matchId], { ...prev, teams: { ...prev.teams, [team]: { ...prev.teams[team], score: Math.max(0, (prev.teams?.[team]?.score || 0) + delta) } }, set_scores: nextScores, server: delta > 0 ? team : prev.server, perf: { ...(prev.perf || {}), source: 'cache', optimisticAt: new Date().toISOString() } });
-      } else if (op.kind === 'action') {
-        const action = String(op.action || '').toUpperCase();
-        const scoring = ['KILL','ACE','BLOCK'].includes(action);
-        const attackErr = action === 'ATTACK_ERROR';
-        const team = (scoring ? op.team : attackErr ? (op.team === 'A' ? 'B' : 'A') : null) as TeamKey | null;
-        if (team) {
-          const cur = prev.current_set || 1; const idx = Math.max(0, Math.min(4, cur - 1));
-          const nextScores: { A: number[]; B: number[] } = { A: [...(prev.set_scores?.A || [0,0,0,0,0])], B: [...(prev.set_scores?.B || [0,0,0,0,0])] };
-          nextScores[team][idx] = Math.max(0, (nextScores[team][idx] || 0) + 1);
-          qc.setQueryData(['match', matchId], { ...prev, teams: { ...prev.teams, [team]: { ...prev.teams[team], score: Math.max(0, (prev.teams?.[team]?.score || 0) + 1) } }, set_scores: nextScores, server: team, perf: { ...(prev.perf || {}), source: 'cache', optimisticAt: new Date().toISOString() } });
-        }
-      }
-    };
-    applyOptimistic();
     try {
-      let state: any = null;
-      if (op.kind === 'point') state = await matchApi.point({ team: op.team, delta: op.delta ?? 1, clientEventId: op.clientEventId }, matchId);
-      else if (op.kind === 'action') state = await matchApi.action({ team: op.team, action: op.action, playerId: op.playerId, clientEventId: op.clientEventId }, matchId);
-      else if (op.kind === 'timeout') state = await matchApi.timeout({ team: op.team, clientEventId: op.clientEventId }, matchId);
-      else if (op.kind === 'sub') state = await matchApi.substitution({ team: op.team, playerOutId: op.outId, playerInId: op.inId, clientEventId: op.clientEventId }, matchId);
-      else if (op.kind === 'undo') state = await matchApi.undo(matchId, op.clientEventId);
-      else if (op.kind === 'startSet') state = await matchApi.startSet(matchId, { setNumber: op.setNumber, servingSide: op.servingSide });
-      else if (op.kind === 'endSet') state = await matchApi.endSet(matchId, { force: !!op.force, reason: op.reason });
-      else if (op.kind === 'status') state = await matchApi.setStatus(op.status, matchId);
-      if (state) { qc.setQueryData(['match', matchId], state); }
+      const res = await enqueueMatchOp(matchId, op);
       setPending(op.key, 'sent'); window.setTimeout(() => setPending(op.key, 'idle'), 600);
-      return state;
+      return res;
     } catch (e: any) {
-      if (prev) qc.setQueryData(['match', matchId], prev);
       setPending(op.key, 'failed');
       const c = getCourtConflict(e);
       if (c && (op.kind === 'status' && op.status === 'LIVE')) {
@@ -451,9 +436,9 @@ export const LiveControlPage: React.FC = () => {
       }
       throw e;
     }
-  }, [matchId, notify, qc, match?.court]);
+  }, [matchId, notify, match?.court]);
 
-  const send = useCallback(async (op: any) => {
+  const send = useCallback(async (op: PendingOp) => {
     if (!matchId) return;
     if (!socket.connected && !['endSet','startSet','status','undo'].includes(op.kind)) { enqueue(op); setPending(op.key, 'queued'); notify.info('Offline: queued action'); return; }
     try { return await runOp(op); } catch { if (!socket.connected) enqueue(op); }
@@ -464,7 +449,7 @@ export const LiveControlPage: React.FC = () => {
     replayingRef.current = true;
     try {
       const current = (() => { try { return JSON.parse(localStorage.getItem(queueKey) || '[]'); } catch { return []; } })();
-      const remaining: any[] = [];
+      const remaining: PendingOp[] = [];
       for (const op of current) { try { await runOp({ ...op, silentError: true }); } catch { remaining.push(op); } }
       setQueue(remaining);
       if (current.length && !remaining.length) notify.success('Queued actions replayed');
@@ -517,8 +502,9 @@ export const LiveControlPage: React.FC = () => {
     const evId = pendingAttribution.eventId || (match?.events || []).find((e: any) => e.clientEventId === pendingAttribution.clientEventId)?.id;
     if (!evId) return false;
     try {
-      const state = await matchApi.attributeEvent(matchId, String(evId), { playerId });
-      qc.setQueryData(['match', matchId], state);
+      const res = await matchApi.attributeEvent(matchId, String(evId), { playerId });
+      matchStateStore.ingestState(matchId, res.state, res.ack.ackedClientEventIds);
+      qc.setQueryData(['match', matchId], res.state);
       const actionName = pendingAttribution.action;
       clearAttributionWindow();
       notify.success('Player attributed');
@@ -530,7 +516,7 @@ export const LiveControlPage: React.FC = () => {
     }
   }, [matchId, pendingAttribution, match?.events, qc, clearAttributionWindow, notify, pushAttributionOnAir]);
 
-  const onPoint = (team: TeamKey) => { if (scoringLocked) return; if (!debounced(`pt-${team}`)) return; const clientEventId = uuid(); setSelectedPlayer(null); startAttributionWindow(clientEventId, team, 'POINT'); void send({ kind: 'point', key: `pt-${team}`, team, clientEventId }); };
+  const onPoint = (team: TeamKey) => { if (scoringLocked) return; if (!sameTap(`pt-${team}`)) return; const clientEventId = uuid(); setSelectedPlayer(null); startAttributionWindow(clientEventId, team, 'POINT'); void send(makeOp({ kind: 'point', key: `pt-${team}`, team, clientEventId })); };
   const onAction = (team: TeamKey, action: string) => {
     if (scoringLocked) return;
     const upper = String(action).toUpperCase();
@@ -545,9 +531,9 @@ export const LiveControlPage: React.FC = () => {
       // Blocks allow choosing the blocker - leave unattributed for quick pick
       suggestedPlayerId = undefined;
     }
-    const dedupeKey = `act-${team}-${upper}-${playerId||'team'}`; if (!debounced(dedupeKey)) return;
+    const dedupeKey = `act-${team}-${upper}-${playerId||'team'}`; if (!sameTap(dedupeKey)) return;
     const clientEventId = uuid();
-    void send({ kind: 'action', key: dedupeKey, team, action: upper, playerId, clientEventId });
+    void send(makeOp({ kind: 'action', key: dedupeKey, team, action: upper, playerId, clientEventId }));
     if (playerId) {
       clearSelectionLater(12000);
       void pushAttributionOnAir(team, playerId, upper);
@@ -558,15 +544,15 @@ export const LiveControlPage: React.FC = () => {
   const canMinus = (team: TeamKey) => !!match && match.status === 'LIVE' && !setPendingEnd && (match.teams?.[team]?.score || 0) > 0;
   const onCorrection = (team: TeamKey, delta: -1) => {
     if (!canMinus(team)) return;
-    if (!debounced(`pt-${team}-${delta}`)) return;
+    if (!sameTap(`pt-${team}-${delta}`)) return;
     const clientEventId = uuid();
-    void send({ kind: 'point', key: `pt-${team}-minus`, team, delta, clientEventId })
+    void send(makeOp({ kind: 'point', key: `pt-${team}-minus`, team, delta, clientEventId }))
       .then(() => notify.info('Manual score correction applied.', { title: '-1 correction', action: { label: 'Undo', onClick: () => onUndo() }, durationMs: 6000 }))
       .catch(() => {});
   };
-  const onTimeout = (team: TeamKey) => { if (!match || match.status !== 'LIVE' || setPendingEnd) return; if (!debounced(`to-${team}`)) return; void send({ kind: 'timeout', key: `to-${team}`, team, clientEventId: uuid() }); };
+  const onTimeout = (team: TeamKey) => { if (!match || match.status !== 'LIVE' || setPendingEnd) return; if (!sameTap(`to-${team}`)) return; void send(makeOp({ kind: 'timeout', key: `to-${team}`, team, clientEventId: uuid() })); };
   const lastUndoLabel = useMemo(() => describeUndo((match?.events || [])[0], match), [match]);
-  const onUndo = (clientEventId?: string) => { if (!debounced(`undo-${clientEventId||'last'}`)) return; void send({ kind: 'undo', key: 'undo', clientEventId: clientEventId || uuid() }); };
+  const onUndo = (clientEventId?: string) => { if (!sameTap(`undo-${clientEventId||'last'}`)) return; void send(makeOp({ kind: 'undo', key: 'undo', clientEventId: clientEventId || uuid() })); };
 
   const loadPreview = useCallback(async (cue: Cue) => {
     if (!matchId) return;
@@ -727,7 +713,7 @@ export const LiveControlPage: React.FC = () => {
 
   const onEndSet = async (opts?: { force?: boolean; reason?: string }) => {
     const key = opts?.force ? 'endset-early' : 'endset';
-    if (!debounced(key, 500)) return;
+    if (!sameTap(key, 500)) return;
     const endingSet = currentSetNumber;
     const settings = loadSettings();
     try {
@@ -735,7 +721,7 @@ export const LiveControlPage: React.FC = () => {
       if (settings.match.autoSequenceAfterSetEnd !== false) {
         try { await broadcastApi.setScene(matchId, { lock: true }); } catch {}
       }
-      await send({ kind:'endSet', key, clientEventId: uuid(), force: !!opts?.force, reason: opts?.reason });
+      await send(makeOp({ kind:'endSet', key, clientEventId: uuid(), payload: { force: !!opts?.force, reason: opts?.reason } }));
       setSetSummarySet(endingSet);
       setBreakView(true);
       if (settings.match.autoSequenceAfterSetEnd !== false) void runAutoSequenceAfterSetEnd(endingSet);
@@ -748,7 +734,7 @@ export const LiveControlPage: React.FC = () => {
     try {
       const res = await broadcastApi.resumeMatch(matchId);
       if (res?.scene) qc.setQueryData(['output-scene', matchId], res.scene);
-      if (res?.match) { qc.setQueryData(['match', matchId], res.match); }
+      if (res?.match) matchStateStore.ingestState(res.match.id || matchId, res.match);
       setBreakView(false);
       await refetchScene();
     } catch (e: any) { notify.error(e.message || 'Failed to resume match'); }
@@ -773,7 +759,7 @@ export const LiveControlPage: React.FC = () => {
           }
         }
       }
-      await send({ kind: 'startSet', key: `startset-${nextSet}`, setNumber: nextSet, servingSide: startSetServing, clientEventId: uuid() });
+      await send(makeOp({ kind: 'startSet', key: `startset-${nextSet}`, payload: { setNumber: nextSet, servingSide: startSetServing }, clientEventId: uuid() }));
       setStartSetOpen(false);
       setSetSummarySet(null);
       setBreakView(false);
@@ -1069,7 +1055,7 @@ export const LiveControlPage: React.FC = () => {
             <div><div className="text-xs font-semibold text-fg-muted mb-1">OUT (on court)</div><div className="space-y-1 max-h-48 overflow-auto pr-1">{onCourt.map((p:any)=>(<button key={String(p.id)} onClick={()=>setSubForm(f=>({...f,outId:String(p.id)}))} className={cn('w-full text-left px-3 py-2 rounded-lg border text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', subForm.outId===String(p.id)?'border-accent bg-accent text-accent-fg':'border-border-strong bg-surface-sunken text-fg hover:bg-surface-alt')}><b>#{p.jerseyNumber ?? '-'}</b> {p.name || 'Player'}</button>))}</div></div>
             <div><div className="text-xs font-semibold text-fg-muted mb-1">IN (bench)</div><div className="space-y-1 max-h-48 overflow-auto pr-1">{bench.map((p:any)=>(<button key={String(p.id)} onClick={()=>setSubForm(f=>({...f,inId:String(p.id)}))} className={cn('w-full text-left px-3 py-2 rounded-lg border text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', subForm.inId===String(p.id)?'border-success bg-success/10 text-success':'border-border bg-surface-sunken text-fg hover:bg-surface-alt')}><b>#{p.jerseyNumber ?? '-'}</b> {p.name || 'Player'}</button>))}</div></div>
           </div>
-          <div className="flex justify-end gap-2 pt-1"><Button variant="outline" onClick={()=>setSubOpen(false)}>Cancel</Button><Button variant="primary" disabled={!canConfirm} onClick={async ()=>{ try { await send({ kind:'sub', key:'sub', team: side, outId: subForm.outId, inId: subForm.inId, clientEventId: uuid() }); notify.success('Substitution recorded'); setSubOpen(false); } catch {} }}>Confirm</Button></div>
+          <div className="flex justify-end gap-2 pt-1"><Button variant="outline" onClick={()=>setSubOpen(false)}>Cancel</Button><Button variant="primary" disabled={!canConfirm} onClick={async ()=>{ try { await send(makeOp({ kind:'sub', key:'sub', team: side, payload: { playerOutId: subForm.outId, playerInId: subForm.inId }, clientEventId: uuid() })); notify.success('Substitution recorded'); setSubOpen(false); } catch {} }}>Confirm</Button></div>
         </div>
       </Modal>
     );
@@ -1421,7 +1407,7 @@ export const LiveControlPage: React.FC = () => {
       {/* Status strip */}
       <div className="shrink-0 border-b border-border bg-surface px-2 py-1.5 grid grid-cols-2 lg:grid-cols-[1.2fr_auto_auto_auto_auto_auto] gap-1.5 items-center text-[11px] font-display tracking-wide">
         <div className="min-w-0 flex items-center gap-2 flex-wrap"><span className="font-bold text-fg truncate">#{match.match_no} · {match.tournament || 'Match'} · Set {match.current_set}/{match.max_sets}</span><Badge variant={match.status==='LIVE'?'live':match.status==='FINISHED'||match.status==='COMPLETED'?'finished':'neutral'}>{match.status}</Badge>{flagChip && <span className="px-2 py-0.5 rounded-full bg-warning-subtle text-warning font-bold">{flagChip}</span>}</div>
-        <div className={cn('font-semibold flex items-center gap-1', conn==='CONNECTED'?'text-success':conn==='RECONNECTING'?'text-warning':'text-danger')}>{conn==='CONNECTED'?<Wifi className="w-3.5 h-3.5"/>:<WifiOff className="w-3.5 h-3.5"/>}{conn}{queue.length ? ` · queued ${queue.length}` : ''}</div>
+        <div className={cn('font-semibold flex items-center gap-1', conn==='CONNECTED'?'text-success':conn==='RECONNECTING'?'text-warning':'text-danger')}>{conn==='CONNECTED'?<Wifi className="w-3.5 h-3.5"/>:<WifiOff className="w-3.5 h-3.5"/>}{conn}{pendingCount ? <span className="ml-1 inline-flex items-center gap-1 text-warning" title="Scoring taps awaiting server confirmation"><RefreshCw className="w-3 h-3 animate-spin" />syncing {pendingCount}</span> : queue.length ? ` · queued ${queue.length}` : ''}</div>
         <div className="text-fg-muted flex items-center gap-1"><Clock3 className="w-3.5 h-3.5"/> <span className="tabular-nums font-semibold"><ElapsedClock startedAt={match.started_at} endedAt={match.ended_at} status={match.status} /></span></div>
         <div className="text-fg-muted">Serve: <b className={match.server==='A'?'text-teamA':'text-teamB'}>{match.teams[match.server]?.shortName || match.server}</b></div>
         <div className="flex items-center gap-2 flex-wrap"><span className={cn('inline-flex items-center gap-1 px-2 py-0.5 rounded-full border', onAir.sb?'border-success/40 text-success bg-success-subtle':'border-border text-fg-subtle')}><Radio className="w-3 h-3"/>SB {clients?.scorebug ?? '-'}</span><span className={cn('inline-flex items-center gap-1 px-2 py-0.5 rounded-full border', onAir.gfx?'border-success/40 text-success bg-success-subtle':'border-border text-fg-subtle')}><Monitor className="w-3 h-3"/>GFX {clients?.graphics ?? '-'}</span>{programOnAir && <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-danger/40 text-danger bg-danger-subtle font-bold"><span className="w-1.5 h-1.5 rounded-full bg-danger animate-pulse" />PROGRAM</span>}</div>
@@ -1469,7 +1455,7 @@ export const LiveControlPage: React.FC = () => {
 
       {helpOpen && (<div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4" onClick={()=>setHelpOpen(false)}><div className="w-full max-w-2xl bg-surface-raised border border-border-strong rounded-xl p-5 text-fg" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={e=>e.stopPropagation()}><div className="flex items-center justify-between mb-3"><div className="text-xl font-bold font-display">Keyboard shortcuts</div><button onClick={()=>setHelpOpen(false)} className="p-1.5 rounded-[10px] text-fg-muted hover:text-fg hover:bg-surface-alt focus:outline-none focus-visible:ring-2 focus-visible:ring-focus" aria-label="Close"><X className="w-5 h-5" /></button></div><div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm text-fg"><div>Q / W - +1 Team A / B</div><div>Z - Undo last</div><div>A / K / B - Ace / Kill / Block (score tab)</div><div>1-6 - Select player P1-P6 (score tab)</div><div>E - End set</div><div>F1/F2 or !/@ - Timeout A/B</div><div>1-7 - Load graphic to Preview (graphics tab)</div><div>Enter - TAKE Preview to Program</div><div>Esc - CLEAR Program (restore scorebug)</div><div>O - Outputs tab</div><div>? - Help</div><div className="text-fg-muted">Shortcuts ignored while typing in inputs. -1 is a manual correction; use Undo if needed.</div></div><div className="mt-4 text-right"><Button variant="outline" onClick={()=>setHelpOpen(false)}>Close</Button></div></div></div>)}
 
-      <Modal isOpen={!!confirm} onClose={()=>setConfirm(null)} title="Confirm"><div className="space-y-3"><div className="text-sm text-fg">{confirm?.label}</div><div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setConfirm(null)}>Cancel</Button><Button variant="danger" onClick={async ()=>{ if (confirm?.type==='finish') { try { await send({ kind:'status', key:'status', status:'FINISHED', clientEventId: uuid() }); } catch {} } setConfirm(null); }}>Confirm</Button></div></div></Modal>
+      <Modal isOpen={!!confirm} onClose={()=>setConfirm(null)} title="Confirm"><div className="space-y-3"><div className="text-sm text-fg">{confirm?.label}</div><div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setConfirm(null)}>Cancel</Button><Button variant="danger" onClick={async ()=>{ if (confirm?.type==='finish') { try { await send(makeOp({ kind:'status', key:'status', status:'FINISHED', clientEventId: uuid() })); } catch {} } setConfirm(null); }}>Confirm</Button></div></div></Modal>
 
       <Modal isOpen={startSetOpen} onClose={() => setStartSetOpen(false)} title={match.status === 'BETWEEN_SETS' ? `Start Set ${match.current_set}` : `Start Set ${match.current_set || 1}`}>
         <div className="space-y-3">
@@ -1564,7 +1550,7 @@ export const LiveControlPage: React.FC = () => {
                 <Button variant="outline" onClick={() => { void cancelAutoSequence({ unlock: true }); void startBreak(); }}>Start break timer and slate</Button>
                 {match.status !== 'COMPLETED' ? <Button variant="primary" onClick={() => { void cancelAutoSequence({ unlock: true }); setSetSummarySet(null); openStartSetDialog(); }}>Start Set {Math.min((sNum || 1) + 1, match.max_sets || 5)}</Button> : <Button variant="primary" onClick={() => void loadPreview({ template: 'FINAL_MATCH_RESULT', payload: {}, autoReturn: false })}>Show final result</Button>}
               </div>
-              {match.status === 'COMPLETED' && <Button variant="danger" onClick={async () => { try { await send({ kind:'status', key:'status-complete', status:'COMPLETED', clientEventId: uuid() }); } catch {} }}>End match</Button>}
+              {match.status === 'COMPLETED' && <Button variant="danger" onClick={async () => { try { await send(makeOp({ kind:'status', key:'status-complete', status:'COMPLETED', clientEventId: uuid() })); } catch {} }}>End match</Button>}
               <div className="flex justify-end"><Button variant="ghost" onClick={() => { setSetSummarySet(null); setBreakView(false); }}>Back to scoreboard</Button></div>
             </div>
           );

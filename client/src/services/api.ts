@@ -3,6 +3,7 @@ import {
   MatchState,
   ApiResponse,
   ApiErrorResponse,
+  MutationResult,
   PointMutationInput,
   ActionMutationInput,
   TimeoutMutationInput,
@@ -128,6 +129,12 @@ export const uploadsApi = {
   },
 };
 
+function toMutationResult(res: { data: ApiResponse<MatchState> }): MutationResult<MatchState> {
+  const state = res.data.data;
+  const ack = res.data.ack ?? { revision: state?.revision, ackedClientEventIds: [] };
+  return { state, ack };
+}
+
 export const matchApi = {
   listMatches: async (): Promise<MatchState[]> => {
     const res = await apiClient.get<ApiResponse<MatchState[]>>('/matches');
@@ -154,68 +161,68 @@ export const matchApi = {
     return res.data.data;
   },
 
-  point: async (data: PointMutationInput, matchId?: string): Promise<MatchState> => {
+  point: async (data: PointMutationInput, matchId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/point` : '/matches/point';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  action: async (data: ActionMutationInput & { playerId?: string; assistPlayerId?: string; clientEventId?: string }, matchId?: string): Promise<MatchState> => {
+  action: async (data: ActionMutationInput & { playerId?: string; assistPlayerId?: string; clientEventId?: string }, matchId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/action` : '/matches/action';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
-    return res.data.data;
+    return toMutationResult(res);
   },
-  attributeEvent: async (matchId: string, eventId: string, data: { playerId?: string | null; assistPlayerId?: string | null }): Promise<MatchState> => {
+  attributeEvent: async (matchId: string, eventId: string, data: { playerId?: string | null; assistPlayerId?: string | null }): Promise<MutationResult<MatchState>> => {
     const res = await apiClient.patch<ApiResponse<MatchState>>(`/matches/${matchId}/events/${encodeURIComponent(eventId)}/attribution`, data);
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  timeout: async (data: TimeoutMutationInput & { clientEventId?: string }, matchId?: string): Promise<MatchState> => {
+  timeout: async (data: TimeoutMutationInput & { clientEventId?: string }, matchId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/timeout` : '/matches/timeout';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  substitution: async (data: SubstitutionMutationInput & { playerOutId?: string; playerInId?: string; clientEventId?: string }, matchId?: string): Promise<MatchState> => {
+  substitution: async (data: SubstitutionMutationInput & { playerOutId?: string; playerInId?: string; clientEventId?: string }, matchId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/substitution` : '/matches/substitution';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  undo: async (matchId?: string, clientEventId?: string): Promise<MatchState> => {
+  undo: async (matchId?: string, clientEventId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/undo` : '/matches/undo';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, clientEventId ? { clientEventId } : {});
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  startSet: async (matchId?: string, data?: { setNumber?: number; servingSide?: 'A' | 'B' }): Promise<MatchState> => {
+  startSet: async (matchId?: string, data?: { setNumber?: number; servingSide?: 'A' | 'B' }): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/start-set` : '/matches/start-set';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data || {});
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  endSet: async (matchId?: string, data?: { force?: boolean; reason?: string }): Promise<MatchState> => {
+  endSet: async (matchId?: string, data?: { force?: boolean; reason?: string }): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/end-set` : '/matches/end-set';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data || {});
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  setup: async (data: MatchSetupInput, matchId?: string): Promise<MatchState> => {
+  setup: async (data: MatchSetupInput, matchId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/setup` : '/matches/setup';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  info: async (data: MatchInfoInput, matchId?: string): Promise<MatchState> => {
+  info: async (data: MatchInfoInput, matchId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/info` : '/matches/info';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
-    return res.data.data;
+    return toMutationResult(res);
   },
 
-  setStatus: async (status: 'LIVE' | 'PAUSED' | 'SUSPENDED' | 'READY' | 'SCHEDULED' | 'CANCELLED' | 'COMPLETED', matchId?: string, reason?: string): Promise<MatchState> => {
+  setStatus: async (status: 'LIVE' | 'PAUSED' | 'SUSPENDED' | 'READY' | 'SCHEDULED' | 'CANCELLED' | 'COMPLETED', matchId?: string, reason?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/status` : '/matches/status';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, { status, reason });
-    return res.data.data;
+    return toMutationResult(res);
   },
 
   getReadiness: async (matchId: string): Promise<MatchReadiness> => {

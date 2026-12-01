@@ -1,4 +1,5 @@
 import { prisma, withDbRetry } from '../config/database.js';
+import type { Prisma } from '@prisma/client';
 import { MatchState, MatchStatePatch, MatchEventData, TeamId, MatchSetupInput, MatchInfoInput, MatchStatus, MatchFlags, TeamMatchState, PlayerOnCourt, SetHistoryItem, MatchRosterEntryInput, MatchReadiness, ReadinessChecklistItem, StartSetInput, applyMatchStatePatch } from '@qwesie/shared';
 import { ACTION_STAT_MAP, SCORING_ACTIONS, DEFAULT_TEAMS, DEFAULT_TOURNAMENT, DEFAULT_DIVISION, DEFAULT_COURT, DEFAULT_MATCH_NO, parseBulkPlayerRows } from '@qwesie/shared';
 import { normalizeCourt } from '../utils/court.js';
@@ -9,6 +10,7 @@ import { resolveStoredUrl } from '../storage/index.js';
 import { broadcastMatchState, broadcastMatchSnapshot, broadcastMatchStatePatch } from '../sockets/socketManager.js';
 import { onMatchEventCommitted } from './broadcast.service.js';
 import { invalidateStandingsCache } from './standings.service.js';
+import { withMatchWrite, lockMatchRow } from './matchWriteQueue.js';
 import {
   getCachedMatchState,
   getOrLoadMatchState,
@@ -206,7 +208,7 @@ export class MatchService {
     const timeoutsPerSet = data.timeoutsPerSet ?? (preset as any).timeoutsPerSet ?? 2;
     const substitutionsPerSet = data.substitutionsPerSet ?? (preset as any).substitutionsPerSet ?? 6;
 
-    const match = await prisma.$transaction(async (tx) => {
+    const match = await this.tx(async (tx) => {
       const home = await this.resolveTeam(tx, data.homeTeamId, data.team_a || DEFAULT_TEAMS.A);
       const away = await this.resolveTeam(tx, data.awayTeamId, data.team_b || DEFAULT_TEAMS.B);
       const homeName = home?.name || clean(data.team_a, DEFAULT_TEAMS.A, 60);
@@ -530,6 +532,9 @@ export class MatchService {
   }
 
   static async goLive(matchId: string): Promise<MatchState> {
+    return withMatchWrite(matchId, () => this.goLiveInner(matchId));
+  }
+  private static async goLiveInner(matchId: string): Promise<MatchState> {
     const readiness = await this.getReadiness(matchId);
     if (!readiness.ready) {
       const missing = readiness.checklist.filter(c => !c.ok).map(c => c.message);
@@ -542,7 +547,8 @@ export class MatchService {
     if (conflict) {
       throw new AppError('Another match is already in play on this court', 409, { code: 'COURT_CONFLICT', conflict, court: existing.court });
     }
-    await prisma.$transaction(async (tx) => {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const match = await tx.match.findUnique({ where: { id: matchId }, include: { sets: true } });
       if (!match) throw new AppError('Match not found', 404);
       if (['COMPLETED','CANCELLED'].includes(match.status)) throw new AppError('Match cannot go live from current status', 400);
@@ -569,6 +575,9 @@ export class MatchService {
 
   // ---------- roster / lineup ----------
   static async replaceRoster(matchId: string, sideParam: string, entries: MatchRosterEntryInput[]) {
+    return withMatchWrite(matchId, () => this.replaceRosterInner(matchId, sideParam, entries));
+  }
+  private static async replaceRosterInner(matchId: string, sideParam: string, entries: MatchRosterEntryInput[]) {
     const side = normalizeSideParam(sideParam);
     if (!Array.isArray(entries)) throw new AppError('players array is required', 400);
     if (entries.length < 6 || entries.length > 16) throw new AppError('Roster must have 6-16 players', 400);
@@ -580,7 +589,8 @@ export class MatchService {
     if (captains > 1) throw new AppError('Max 1 captain per team', 400);
     if (liberos > 2) throw new AppError('Max 2 liberos per roster', 400);
 
-    await prisma.$transaction(async (tx) => {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const match = await tx.match.findUnique({ where: { id: matchId } });
       if (!match) throw new AppError('Match not found', 404);
       const teamId = side === 'HOME' ? match.homeTeamId : match.awayTeamId;
@@ -646,6 +656,9 @@ export class MatchService {
   }
 
   static async setLineup(matchId: string, sideParam: string, setNumber: number, input: { players: Array<{ rotationPos: number; playerId?: string; jerseyNumber?: number }>; liberoId?: string | null }) {
+    return withMatchWrite(matchId, () => this.setLineupInner(matchId, sideParam, setNumber, input));
+  }
+  private static async setLineupInner(matchId: string, sideParam: string, setNumber: number, input: { players: Array<{ rotationPos: number; playerId?: string; jerseyNumber?: number }>; liberoId?: string | null }) {
     const side = normalizeSideParam(sideParam);
     const sn = Number(setNumber);
     if (!Number.isInteger(sn) || sn < 1 || sn > 7) throw new AppError('Invalid set number', 400);
@@ -654,7 +667,8 @@ export class MatchService {
     const pos = players.map(p => p.rotationPos);
     if (new Set(pos).size !== 6 || pos.some(p => p < 1 || p > 6)) throw new AppError('rotation positions must be unique 1-6', 400);
 
-    await prisma.$transaction(async (tx) => {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const match = await tx.match.findUnique({ where: { id: matchId } });
       if (!match) throw new AppError('Match not found', 404);
       const roster = await tx.matchRoster.findMany({ where: { matchId, side } });
@@ -702,7 +716,10 @@ export class MatchService {
 
   // ---------- mutations with idempotency ----------
   static async changeScore(matchId: string, team: TeamId, delta: 1 | -1 = 1, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
-    const outcome = await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.changeScoreInner(matchId, team, delta, opts));
+  }
+  private static async changeScoreInner(matchId: string, team: TeamId, delta: 1 | -1 = 1, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
+    const outcome = await this.tx(async (tx) => {
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return { idempotent: true as const };
       const match = await this.requireMatch(tx, matchId);
       let result: any;
@@ -771,9 +788,12 @@ export class MatchService {
   }
 
   static async recordAction(matchId: string, team: TeamId, action: string, opts?: { clientEventId?: string; actorUserId?: string; playerId?: string; assistPlayerId?: string }): Promise<MatchState> {
+    return withMatchWrite(matchId, () => this.recordActionInner(matchId, team, action, opts));
+  }
+  private static async recordActionInner(matchId: string, team: TeamId, action: string, opts?: { clientEventId?: string; actorUserId?: string; playerId?: string; assistPlayerId?: string }): Promise<MatchState> {
     const actionUpper = action.toUpperCase();
     const statKey = ACTION_STAT_MAP[actionUpper];
-    const outcome = await prisma.$transaction(async (tx) => {
+    const outcome = await this.tx(async (tx) => {
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return { idempotent: true as const };
       const match = await this.requireMatch(tx, matchId);
       if (match.status === 'COMPLETED' || match.status === 'CANCELLED') throw new AppError('Match is not active', 400);
@@ -822,7 +842,10 @@ export class MatchService {
   }
 
   static async callTimeout(matchId: string, team: TeamId, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
-    const idem = await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.callTimeoutInner(matchId, team, opts));
+  }
+  private static async callTimeoutInner(matchId: string, team: TeamId, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
+    const idem = await this.tx(async (tx) => {
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return true;
       const match = await this.requireMatch(tx, matchId);
       if (['SCHEDULED','READY'].includes(match.status)) throw new AppError('Match not live', 400);
@@ -842,7 +865,10 @@ export class MatchService {
   }
 
   static async recordSubstitution(matchId: string, body: { team: TeamId; out?: string; in?: string; playerOutId?: string; playerInId?: string }, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
-    const idem = await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.recordSubstitutionInner(matchId, body, opts));
+  }
+  private static async recordSubstitutionInner(matchId: string, body: { team: TeamId; out?: string; in?: string; playerOutId?: string; playerInId?: string }, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
+    const idem = await this.tx(async (tx) => {
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return true;
       const match = await this.requireMatch(tx, matchId);
       if (['SCHEDULED','READY'].includes(match.status)) throw new AppError('Match not live', 400);
@@ -867,7 +893,11 @@ export class MatchService {
   }
 
   static async undoLastEvent(matchId: string, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
-    const idem = await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.undoLastEventInner(matchId, opts));
+  }
+  private static async undoLastEventInner(matchId: string, opts?: { clientEventId?: string; actorUserId?: string }): Promise<MatchState> {
+    const idem = await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return true;
       const last = await tx.matchEvent.findFirst({ where: { matchId, isReversal: false, type: { notIn: ['UNDO','NOTE'] as any } }, orderBy: { sequenceNumber: 'desc' } });
       if (!last) throw new AppError('Nothing to undo', 400);
@@ -882,7 +912,11 @@ export class MatchService {
   }
 
   static async attributeEvent(matchId: string, eventId: string, body: { playerId?: string | null; assistPlayerId?: string | null }, actorUserId?: string): Promise<MatchState> {
-    await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.attributeEventInner(matchId, eventId, body, actorUserId));
+  }
+  private static async attributeEventInner(matchId: string, eventId: string, body: { playerId?: string | null; assistPlayerId?: string | null }, actorUserId?: string): Promise<MatchState> {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const ev = await tx.matchEvent.findFirst({ where: { id: eventId, matchId } });
       if (!ev) throw new AppError('Event not found', 404);
       if (ev.isReversal) throw new AppError('Cannot attribute a reversal event', 400);
@@ -955,6 +989,8 @@ export class MatchService {
 
   // ---------- core mutation internals ----------
   private static async requireMatch(tx: Tx, matchId: string) {
+    // Row lock: serializes writes across processes/instances for this match.
+    await lockMatchRow(tx, matchId);
     const match = await tx.match.findUnique({ where: { id: matchId }, include: { sets: true } });
     if (!match) throw new AppError('Match not found', 404);
     return match;
@@ -1129,7 +1165,11 @@ export class MatchService {
   }
 
   static async endSet(matchId: string, opts?: { force?: boolean; reason?: string }): Promise<MatchState> {
-    const outcome = await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.endSetInner(matchId, opts));
+  }
+  private static async endSetInner(matchId: string, opts?: { force?: boolean; reason?: string }): Promise<MatchState> {
+    const outcome = await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const match = await tx.match.findUnique({ where: { id: matchId }, include: { sets: true } });
       if (!match) throw new AppError('Match not found', 404);
       const set = match.sets.find((s: any) => s.setNumber === match.currentSetNumber);
@@ -1152,6 +1192,9 @@ export class MatchService {
   }
 
   static async startSet(matchId: string, input: StartSetInput = {}): Promise<MatchState> {
+    return withMatchWrite(matchId, () => this.startSetInner(matchId, input));
+  }
+  private static async startSetInner(matchId: string, input: StartSetInput = {}): Promise<MatchState> {
     const requestedSet = input.setNumber;
     const servingSide = input.servingSide ? sideFromTeam(input.servingSide) : undefined;
 
@@ -1165,10 +1208,11 @@ export class MatchService {
     if (targetSet.status === 'COMPLETED') throw new AppError(`Set ${targetSetNumber} is already completed`, 400);
 
     if (['SCHEDULED','READY'].includes(pre.status)) {
-      await this.goLive(matchId);
+      await this.goLiveInner(matchId);
     }
 
-    await prisma.$transaction(async (tx) => {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const match = await tx.match.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
       if (!match) throw new AppError('Match not found', 404);
       if (['COMPLETED','CANCELLED'].includes(match.status)) throw new AppError('Match cannot start a set from current status', 400);
@@ -1198,14 +1242,22 @@ export class MatchService {
   }
 
   static async applySetup(matchId: string, data: MatchSetupInput): Promise<MatchState> {
-    await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.applySetupInner(matchId, data));
+  }
+  private static async applySetupInner(matchId: string, data: MatchSetupInput): Promise<MatchState> {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       await this.applySetupData(tx, matchId, data);
     });
     return this.emitAndGet(matchId);
   }
 
   static async updateInfo(matchId: string, data: MatchInfoInput): Promise<MatchState> {
-    await prisma.$transaction(async (tx) => {
+    return withMatchWrite(matchId, () => this.updateInfoInner(matchId, data));
+  }
+  private static async updateInfoInner(matchId: string, data: MatchInfoInput): Promise<MatchState> {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const update: any = {};
       if (data.match_no !== undefined) update.matchNumber = clean(data.match_no, '', 20);
       const sched = parseDateTime(data.scheduledAt || data.match_date);
@@ -1221,10 +1273,14 @@ export class MatchService {
   }
 
   static async setStatus(matchId: string, status: MatchStatus, reason?: string): Promise<MatchState> {
-    if (status === 'LIVE') return this.goLive(matchId);
+    return withMatchWrite(matchId, () => this.setStatusInner(matchId, status, reason));
+  }
+  private static async setStatusInner(matchId: string, status: MatchStatus, reason?: string): Promise<MatchState> {
+    if (status === 'LIVE') return this.goLiveInner(matchId);
     let competitionId: string | null = null;
     let prevStatus: string | null = null;
-    await prisma.$transaction(async (tx) => {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       const match = await tx.match.findUnique({ where: { id: matchId } });
       if (!match) throw new AppError('Match not found', 404);
       competitionId = (match as any).competitionId || null;
@@ -1609,11 +1665,15 @@ export class MatchService {
 
   // ---------- admin tools ----------
   static async resetMatch(matchId: string): Promise<MatchState> {
+    return withMatchWrite(matchId, () => this.resetMatchInner(matchId));
+  }
+  private static async resetMatchInner(matchId: string): Promise<MatchState> {
     const match = await prisma.match.findUnique({ where: { id: matchId }, include: { sets: true } });
     if (!match) throw new AppError('Match not found', 404);
     if (match.status === 'LIVE') throw new AppError('Cannot reset a live match. Pause or end it first.', 400);
 
-    await prisma.$transaction(async (tx) => {
+    await this.tx(async (tx) => {
+      await lockMatchRow(tx, matchId);
       await tx.matchEvent.deleteMany({ where: { matchId } });
       await tx.playerMatchStatistics.deleteMany({ where: { matchId } }).catch(() => {});
       await tx.teamMatchStatistics.deleteMany({ where: { matchId } }).catch(() => {});
@@ -1756,6 +1816,15 @@ export class MatchService {
         throw err;
       }
     }
+  }
+
+  /**
+   * Interactive transactions with a longer budget than Prisma's 5s default.
+   * A burst of scoring taps serializes on one match (see matchWriteQueue), and
+   * the last queued write must not trip the default transaction timeout.
+   */
+  private static tx<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return prisma.$transaction(fn, { maxWait: 20_000, timeout: 30_000 }) as Promise<T>;
   }
 
   private static async bumpRevision(tx: Tx, matchId: string): Promise<number> {
