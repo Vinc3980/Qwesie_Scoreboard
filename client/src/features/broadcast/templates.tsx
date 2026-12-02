@@ -1,7 +1,30 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { COURT_LAYOUT_BY_POS, sanitizeLeaderboardThemeConfig, defaultLeaderboardThemeConfig } from '@qwesie/shared';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { sanitizeLeaderboardThemeConfig, defaultLeaderboardThemeConfig } from '@qwesie/shared';
 import { TeamLogo } from '../../components/broadcast/TeamLogo.js';
+import {
+  CoachCard,
+  FallbackAvatar,
+  LiberoCard,
+  NamePlate,
+  PlayerPortrait,
+  SlantedPlate,
+  TeamLogoPlate,
+  WoodCourt,
+} from './graphics.js';
+import {
+  STARTING_SIX_COLORS,
+  STARTING_SIX_ENTER_ORDER,
+  asAccentSource,
+  asCourtStyle,
+  asPlateShape,
+  colorWithAlpha,
+  formatJersey,
+  readableAccentOnDark,
+  readablePlateAccent,
+  slotPoint,
+  startingSixLineup,
+} from './startingSixModel.js';
 
 type AnyMatch = any;
 type AnyScene = any;
@@ -925,14 +948,6 @@ function teamRoster(match: AnyMatch, side: 'A' | 'B') {
   });
 }
 
-const FallbackAvatar: React.FC<{ name?: string | null; size: number; color?: string; textColor?: string; photo?: string | null; style?: React.CSSProperties }> = ({ name, size, color = 'rgba(255,255,255,0.08)', textColor = '#fff', photo, style }) => {
-  const [broken, setBroken] = useState(false);
-  useEffect(() => { setBroken(false); }, [photo]);
-  const initials = (String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map(s => s[0]?.toUpperCase()).join('')) || '?';
-  if (photo && !broken) return <img src={photo} alt="" loading="eager" decoding="async" onError={() => setBroken(true)} style={{ width: size, height: size, objectFit: 'cover', background: '#111827', ...style }} />;
-  return <div style={{ width: size, height: size, background: color, color: textColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.round(size * 0.34), fontWeight: 800, ...style }}>{initials}</div>;
-};
-
 export const MatchIntroTeams: React.FC<{ match: AnyMatch; scene?: AnyScene }> = ({ match }) => {
   const tA = match?.teams?.A || {}; const tB = match?.teams?.B || {};
   const when = asText(match?.scheduledAt || match?.match_date || match?.started_at);
@@ -981,6 +996,7 @@ export const TeamSquadProfiles: React.FC<{ match: AnyMatch; scene?: AnyScene; pa
   const slice = roster.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const color = side === 'A' ? 'var(--team-a)' : 'var(--team-b)';
   const tcolor = side === 'A' ? 'var(--team-a-text)' : 'var(--team-b-text)';
+  const badgeAccent = readablePlateAccent(asText(team.primaryColor) || (side === 'A' ? '#38bdf8' : '#c084fc'));
   return (
     <SceneShell>
       <HeaderBand match={match} title={`${asText(team.shortName) || asText(team.name) || side} Squad`} subtitle={`Page ${safePage + 1} / ${totalPages}`} />
@@ -989,13 +1005,10 @@ export const TeamSquadProfiles: React.FC<{ match: AnyMatch; scene?: AnyScene; pa
           <Fade key={pl.id || i} delay={0.06 + i * 0.08}>
             <div style={{ height: '100%', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
               <FallbackAvatar photo={asText(pl.thumbUrl || pl.photoUrl)} name={asText(pl.name)} size={360} style={{ width: '100%', height: 420, fontSize: 96 }} color="rgba(255,255,255,0.06)" />
-              <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ minWidth: 52, height: 52, background: color, color: tcolor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 30, fontWeight: 800 }}>{pl.jerseyNumber ?? '-'}</div>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 42, fontWeight: 800, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{asText(pl.name) || 'Player'}</div>
-                    <div style={{ fontSize: 24, color: 'var(--broadcast-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{asText(pl.position) || '—'}</div>
-                  </div>
+              <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <PlayerPortrait player={pl} size={64} ringColor={color} ringWidth={3} accent={badgeAccent} />
+                  <NamePlate player={pl} accent={badgeAccent} shape="slanted" width={320} showPosition nameMode="full" />
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 22, color: '#d6deea' }}>
                   {pl.isCaptain ? <span style={{ padding: '2px 8px', border: '1px solid rgba(255,209,102,0.5)', color: '#ffd166' }}>CAPTAIN</span> : null}
@@ -1019,6 +1032,7 @@ export const TeamRosterGrid: React.FC<{ match: AnyMatch; scene?: AnyScene; paylo
   const roster = teamRoster(match, side);
   const color = side === 'A' ? 'var(--team-a)' : 'var(--team-b)';
   const tcolor = side === 'A' ? 'var(--team-a-text)' : 'var(--team-b-text)';
+  const badgeAccent = readablePlateAccent(asText(team.primaryColor) || (side === 'A' ? '#38bdf8' : '#c084fc'));
   return (
     <SceneShell>
       <HeaderBand match={match} title={`${asText(team.shortName) || asText(team.name) || side} Roster`} subtitle={asText(team.coachName) ? `Coach: ${asText(team.coachName)}` : null} />
@@ -1026,8 +1040,13 @@ export const TeamRosterGrid: React.FC<{ match: AnyMatch; scene?: AnyScene; paylo
         {roster.map((pl: any, i: number) => (
           <Fade key={pl.id || i} delay={0.03 + i * 0.02}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-              <FallbackAvatar photo={asText(pl.thumbUrl || pl.photoUrl)} name={asText(pl.name)} size={52} style={{ borderRadius: 6 }} />
-              <div style={{ minWidth: 46, height: 46, background: color, color: tcolor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 800 }}>{pl.jerseyNumber ?? '-'}</div>
+              <PlayerPortrait player={pl} size={52} ringColor={color} ringWidth={2} accent={badgeAccent} />
+              <SlantedPlate
+                shape="slanted"
+                style={{ background: STARTING_SIX_COLORS.plate, minWidth: 58, padding: '4px 10px', boxShadow: '0 6px 14px rgba(0,0,0,0.28)' }}
+              >
+                <div style={{ color: badgeAccent, fontSize: 28, fontWeight: 900, fontStyle: 'italic', lineHeight: 1, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{formatJersey(pl.jerseyNumber)}</div>
+              </SlantedPlate>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 30, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{asText(pl.name) || 'Player'}</div>
                 <div style={{ fontSize: 20, color: 'var(--broadcast-muted)', textTransform: 'uppercase' }}>{[asText(pl.position), pl.isCaptain ? 'Captain' : null, pl.isLibero ? 'Libero' : null].filter(Boolean).join(' • ')}</div>
@@ -1042,43 +1061,218 @@ export const TeamRosterGrid: React.FC<{ match: AnyMatch; scene?: AnyScene; paylo
 };
 
 export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
-  const p = payload || scene?.payload || {};
+  const p = { ...(scene?.payload || {}), ...(payload || {}) };
   const side = (p.team === 'B' ? 'B' : 'A') as 'A' | 'B';
   const team = match?.teams?.[side] || {};
-  const lineup = (Array.isArray(team.lineup) ? team.lineup : []).slice(0, 6);
-  const color = side === 'A' ? 'var(--team-a)' : 'var(--team-b)';
-  const tcolor = side === 'A' ? 'var(--team-a-text)' : 'var(--team-b-text)';
-  const slots = ([4,3,2,5,6,1] as const).map(pos => {
-    const loc = COURT_LAYOUT_BY_POS[pos];
-    const left = loc.gridCol === 1 ? 16.66 : loc.gridCol === 2 ? 50 : 83.33;
-    const top = loc.gridRow === 1 ? 28 : 72;
-    return { pos, p: lineup[pos - 1], left, top };
-  });
+  const setNumber = Math.max(1, Number(p.setNumber) || Number(match?.current_set) || 1);
+  const courtStyle = asCourtStyle(p.courtStyle);
+  const plateShape = asPlateShape(p.plateShape);
+  const accentSource = asAccentSource(p.accentSource);
+  const reducedMotion = useReducedMotion();
+
+  const customAccent = asText(p.accentColor);
+  const teamHex = asText(team.primaryColor) || (side === 'A' ? '#38bdf8' : '#c084fc');
+  const accentHex = customAccent && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(customAccent)
+    ? customAccent
+    : accentSource === 'theme' ? STARTING_SIX_COLORS.themeAccent : teamHex;
+  const accent = accentHex;
+  const plateAccent = readablePlateAccent(accentHex, 4.5);
+  const headerAccent = readableAccentOnDark(accentHex, 4.5);
+
+  const slots = useMemo(() => startingSixLineup(team, setNumber), [team, setNumber]);
+  const roster = useMemo(() => teamRoster(match, side), [match, side]);
+  const liberos = useMemo(() => {
+    if (p.showLibero === false) return [];
+    const onCourt = new Set(slots.map((slot) => slot.player?.id).filter(Boolean));
+    const limit = Math.max(1, Math.min(2, Number(p.liberoCount) || 2));
+    return roster.filter((pl: any) => pl?.isLibero && !onCourt.has(pl?.id)).slice(0, limit);
+  }, [p.showLibero, p.liberoCount, roster, slots]);
+
+  const coachName = asText(team.coachName);
+  const assistantName = asText(team.assistantCoachName);
+  const assistantPhoto = asText((team as any).assistantCoachPhotoUrl);
+  const showCoach = p.showCoach !== false && !!coachName;
+  const showAssistant = p.showAssistantCoach !== false && !!assistantName;
+  const competitionLogo = asText((match as any)?.competitionLogoUrl);
+  const tournament = asText((match as any)?.tournament) || asText((match as any)?.competitionName);
+  const showCompetition = p.showCompetitionLogo !== false && !!(competitionLogo || tournament);
+  const showPosition = p.showPositionTags !== false;
+
+  // Preload portraits/logos before the graphic is taken to air.
+  useEffect(() => {
+    if (typeof Image === 'undefined') return;
+    const urls = new Set<string>();
+    slots.forEach((slot) => {
+      const photo = asText(slot.player?.photoUrl) || asText(slot.player?.thumbUrl);
+      if (photo) urls.add(photo);
+    });
+    [team.logoUrl, team.coachPhotoUrl, assistantPhoto, competitionLogo].forEach((url) => {
+      const value = asText(url);
+      if (value) urls.add(value);
+    });
+    liberos.forEach((pl: any) => {
+      const photo = asText(pl?.photoUrl) || asText(pl?.thumbUrl);
+      if (photo) urls.add(photo);
+    });
+    urls.forEach((url) => { const img = new Image(); img.src = url; });
+  }, [slots, team.logoUrl, team.coachPhotoUrl, assistantPhoto, competitionLogo, liberos]);
+
+  const motionConfig = p.motion || {};
+  const animate = motionConfig.enabled !== false && !reducedMotion;
+  const headerDuration = animate ? Math.max(0, Number(motionConfig.headerMs ?? 620) / 1000) : 0;
+  const courtDuration = animate ? Math.max(0, Number(motionConfig.courtMs ?? 700) / 1000) : 0;
+  const playerStagger = animate ? Math.max(0, Number(motionConfig.staggerMs ?? 90) / 1000) : 0;
+  const playerDuration = animate ? Math.max(0, Number(motionConfig.playerMs ?? 620) / 1000) : 0;
+  const cardDuration = animate ? Math.max(0, Number(motionConfig.cardMs ?? 520) / 1000) : 0;
+  const playerStart = animate ? 0.18 : 0;
+  const cardStart = animate ? 0.42 : 0;
+
+  const teamName = asText(team.name) || asText(team.shortName) || (side === 'A' ? 'TEAM A' : 'TEAM B');
+
   return (
-    <SceneShell>
-      <HeaderBand match={match} title="Starting Six" subtitle={`${asText(team.name) || side}${p.setNumber ? ` • Set ${p.setNumber}` : ''}`} />
-      <div style={{ flex: 1, padding: 28, display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 24 }}>
-        <Fade delay={0.06}>
-          <div style={{ position: 'relative', width: '100%', aspectRatio: '1 / 1', maxHeight: 760, background: 'linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02))', border: '2px solid rgba(255,255,255,0.2)' }}>
-            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 10, background: color }} />
-            <div style={{ position: 'absolute', left: 0, right: 0, top: '33.333%', height: 2, background: 'rgba(255,255,255,0.35)' }} />
-            {slots.map(({ pos, p: pl, left, top }) => (
-              <div key={pos} style={{ position: 'absolute', left: `${left}%`, top: `${top}%`, transform: 'translate(-50%,-50%)', width: 150, textAlign: 'center' }}>
-                <div style={{ margin: '0 auto', width: 92, height: 92, borderRadius: 18, overflow: 'hidden', border: `3px solid ${color}`, background: 'rgba(0,0,0,0.25)' }}>
-                  <FallbackAvatar photo={asText(pl?.thumbUrl || pl?.photoUrl)} name={asText(pl?.name)} size={92} style={{ borderRadius: 14 }} />
-                </div>
-                <div style={{ marginTop: 6, fontSize: 28, fontWeight: 800, color }}>{pl?.jerseyNumber ?? '-'}</div>
-                <div style={{ fontSize: 20, color: '#e5e7eb', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{asText(pl?.name) || `P${pos}`}</div>
-                <div style={{ fontSize: 16, color: 'var(--broadcast-muted)' }}>P{pos}</div>
-              </div>
-            ))}
-          </div>
-        </Fade>
-        <div style={{ display: 'grid', gap: 8, alignContent: 'start' }}>
-          {lineup.map((pl: any, i: number) => <Fade key={pl?.id || i} delay={0.08 + i * 0.04}><div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}><div style={{ minWidth: 44, height: 44, background: color, color: tcolor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 24 }}>{pl?.jerseyNumber ?? '-'}</div><div style={{ minWidth: 0 }}><div style={{ fontSize: 28, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{asText(pl?.name) || `Player ${i+1}`}</div><div style={{ fontSize: 20, color: 'var(--broadcast-muted)' }}>P{i+1}{pl?.isLibero ? ' • Libero' : ''}{pl?.isCaptain ? ' • Captain' : ''}</div></div></div></Fade>)}
+    <div
+      data-testid="starting-six-court"
+      data-team={side}
+      data-set={setNumber}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        overflow: 'hidden',
+        background: STARTING_SIX_COLORS.background,
+        color: STARTING_SIX_COLORS.text,
+        fontFamily: '"Barlow Condensed", Inter, sans-serif',
+      }}
+    >
+      <div style={{ position: 'absolute', inset: 0, background: `radial-gradient(1100px 760px at 48% 46%, ${colorWithAlpha(accentHex, 0.22)}, transparent 68%), radial-gradient(720px 500px at 84% 16%, ${colorWithAlpha(accentHex, 0.10)}, transparent 70%), linear-gradient(155deg, #05070c 0%, #0a0f18 55%, #05070c 100%)` }} />
+      <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(0,0,0,0.52) 100%)' }} />
+
+      <motion.div
+        initial={animate ? { opacity: 0, x: -140 } : { opacity: 1, x: 0 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: headerDuration, ease: EASE }}
+        style={{ position: 'absolute', left: 96, top: 56, display: 'flex', alignItems: 'center', gap: 22, maxWidth: 1200 }}
+      >
+        <TeamLogoPlate team={team} shape={plateShape} size={88} accent={accent} />
+        <div style={{ width: 6, height: 94, background: accent, boxShadow: `0 0 22px ${colorWithAlpha(accentHex, 0.55)}` }} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 76, fontWeight: 900, fontStyle: 'italic', textTransform: 'uppercase', lineHeight: 0.86, letterSpacing: '-0.015em', textShadow: '0 10px 26px rgba(0,0,0,0.55)' }}>Starting Six</div>
+          <div style={{ marginTop: 12, fontSize: 24, fontWeight: 700, letterSpacing: '0.32em', textTransform: 'uppercase', color: headerAccent, maxWidth: 720, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{teamName}</div>
         </div>
-      </div>
-    </SceneShell>
+        {p.showSetChip !== false ? (
+          <SlantedPlate
+            shape={plateShape}
+            style={{ marginLeft: 26, background: 'rgba(255,255,255,0.08)', border: `1px solid ${colorWithAlpha(accentHex, 0.42)}`, padding: '8px 18px' }}
+          >
+            <div style={{ fontSize: 14, letterSpacing: '0.28em', color: headerAccent, fontWeight: 700, lineHeight: 1 }}>SET</div>
+            <div style={{ fontSize: 42, fontWeight: 900, fontStyle: 'italic', lineHeight: 0.95, fontVariantNumeric: 'tabular-nums' }}>{setNumber}</div>
+          </SlantedPlate>
+        ) : null}
+      </motion.div>
+
+      <motion.div
+        initial={animate ? { opacity: 0, scale: 0.965 } : { opacity: 1, scale: 1 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: courtDuration, delay: animate ? 0.08 : 0, ease: EASE }}
+        style={{ position: 'absolute', left: 92, top: 248, width: 1148, height: 700, transformOrigin: 'center' }}
+      >
+        <WoodCourt variant={courtStyle} accent={accent}>
+          {slots.map((slot) => {
+            const player = slot.player;
+            const point = slotPoint(slot.pos);
+            const order = Math.max(0, STARTING_SIX_ENTER_ORDER.indexOf(slot.pos));
+            const delay = playerStart + order * playerStagger;
+            const position = asText(player?.position);
+            return (
+              <div
+                key={slot.pos}
+                data-pos={`P${slot.pos}`}
+                style={{ position: 'absolute', left: `${point.left}%`, top: `${point.top}%`, transform: 'translate(-50%, -50%)', width: 278, display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+              >
+                <motion.div
+                  initial={animate ? { opacity: 0, scale: 0.55 } : { opacity: 1, scale: 1 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={animate ? { type: 'spring', stiffness: 250, damping: 19, delay } : { duration: 0 }}
+                  style={{ zIndex: 1 }}
+                >
+                  <PlayerPortrait
+                    player={player || { name: `P${slot.pos}` }}
+                    size={128}
+                    ringColor={STARTING_SIX_COLORS.ring}
+                    ringWidth={4}
+                    accent={plateAccent}
+                  />
+                </motion.div>
+                <motion.div
+                  initial={animate ? { opacity: 0, x: -52 } : { opacity: 1, x: 0 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: playerDuration, delay: animate ? delay + 0.1 : 0, ease: EASE }}
+                  style={{ marginTop: -16, zIndex: 2 }}
+                >
+                  <NamePlate
+                    player={player}
+                    pos={slot.pos}
+                    position={position}
+                    accent={plateAccent}
+                    shape={plateShape}
+                    showPosition={showPosition}
+                  />
+                </motion.div>
+              </div>
+            );
+          })}
+        </WoodCourt>
+      </motion.div>
+
+      <motion.div
+        initial={animate ? { opacity: 0, x: 130 } : { opacity: 1, x: 0 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: cardDuration, delay: cardStart, ease: EASE }}
+        style={{ position: 'absolute', right: 96, top: 250, width: 532, display: 'flex', flexDirection: 'column', gap: 16 }}
+      >
+        {showCoach ? <CoachCard name={coachName} photo={asText(team.coachPhotoUrl)} accent={accent} /> : null}
+        {showAssistant ? <CoachCard name={assistantName} photo={assistantPhoto} accent={accent} label="Assistant Coach" compact /> : null}
+        {liberos.length ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 13, letterSpacing: '0.24em', color: headerAccent, fontWeight: 700 }}>LIBERO{liberos.length > 1 ? 'S' : ''}</div>
+            {liberos.map((pl: any, i: number) => <LiberoCard key={pl?.id || i} player={pl} accent={accent} />)}
+          </div>
+        ) : null}
+      </motion.div>
+
+      {showCompetition ? (
+        <motion.div
+          initial={animate ? { opacity: 0, y: 24 } : { opacity: 1, y: 0 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: cardDuration, delay: animate ? cardStart + 0.12 : 0, ease: EASE }}
+          style={{ position: 'absolute', right: 96, bottom: 54, display: 'flex', alignItems: 'center', gap: 16, maxWidth: 560 }}
+        >
+          {competitionLogo ? (
+            <div style={{ height: 84, minWidth: 140, display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+              <img src={competitionLogo} alt={tournament || ''} loading="eager" decoding="async" style={{ maxHeight: 84, maxWidth: 360, objectFit: 'contain' }} />
+            </div>
+          ) : tournament ? (
+            <div style={{ textAlign: 'right', minWidth: 0 }}>
+              <div style={{ fontSize: 12, letterSpacing: '0.24em', color: STARTING_SIX_COLORS.muted, fontWeight: 700 }}>COMPETITION</div>
+              <div
+                title={tournament}
+                style={{
+                  fontSize: 22,
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  lineHeight: 1.12,
+                  maxWidth: 340,
+                  display: '-webkit-box',
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                }}
+              >{tournament}</div>
+            </div>
+          ) : null}
+        </motion.div>
+      ) : null}
+    </div>
   );
 };
 

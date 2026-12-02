@@ -1473,8 +1473,8 @@ export class MatchService {
         tournamentName: true, division: true, court: true, venueType: true,
         competitionId: true, tournamentId: true, matchNumber: true, scheduledAt: true,
         startedAt: true, endedAt: true, homeTeamName: true, awayTeamName: true,
-        homeTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true } },
-        awayTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true } },
+        homeTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
+        awayTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
         competition: { select: { name: true, logoKey: true, logoThumbKey: true, logoUrl: true } },
         tournament: { select: { name: true } },
         sets: {
@@ -1546,6 +1546,31 @@ export class MatchService {
           })
         : roster.slice(0,6).map((r: any) => ({ id: r.id, jerseyNumber: r.jerseyNumber, name: r.name, position: r.position, isCaptain: r.isCaptain, isLibero: r.isLibero, heightCm: r.heightCm ?? null, photoUrl: r.photoUrl, thumbUrl: r.thumbUrl, stats: r.stats }));
       const bench = roster.filter((r: any) => !onCourt.find((o: any) => o.id === r.id));
+      const setNumbers = Array.from(new Set<number>(
+        m.lineups.filter((l: any) => l.side === side).map((l: any) => Number(l.setNumber)),
+      )).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+      const setLineups = setNumbers.map((sn) => ({
+        setNumber: sn,
+        slots: m.lineups
+          .filter((l: any) => l.side === side && Number(l.setNumber) === sn)
+          .sort((a: any, b: any) => a.rotationPos - b.rotationPos)
+          .map((l: any) => {
+            const rosterPlayer = roster.find((r: any) => r.id === l.playerId);
+            const photo = resolvePlayerPhoto(l.player);
+            return {
+              rotationPos: l.rotationPos,
+              id: l.playerId,
+              jerseyNumber: l.player?.jerseyNumber ?? rosterPlayer?.jerseyNumber ?? null,
+              name: l.player?.displayName || `${l.player?.firstName || ''} ${l.player?.lastName || ''}`.trim(),
+              position: l.player?.position || rosterPlayer?.position || null,
+              isCaptain: !!rosterPlayer?.isCaptain,
+              isLibero: !!rosterPlayer?.isLibero,
+              heightCm: l.player?.heightCm ?? rosterPlayer?.heightCm ?? null,
+              photoUrl: photo.photoUrl || rosterPlayer?.photoUrl || null,
+              thumbUrl: photo.thumbUrl || rosterPlayer?.thumbUrl || null,
+            };
+          }),
+      }));
       const rotationOrder = Array.from({ length: 6 }, (_, i) => {
         const p = onCourt[i];
         return p ? (p.jerseyNumber ?? p.id ?? null) : null;
@@ -1566,6 +1591,11 @@ export class MatchService {
         primaryColor: team?.primaryColor || null,
         secondaryColor: team?.secondaryColor || null,
         textColor: team?.textColor || null,
+        coachName: team?.coachName || null,
+        coachPhotoUrl: resolveStoredUrl(team?.coachPhotoKey) || null,
+        assistantCoachName: team?.assistantCoachName || null,
+        managerName: team?.managerName || null,
+        teamPhotoUrl: resolveStoredUrl(team?.teamPhotoKey) || null,
         score: teamKey === 'A' ? (curSet?.homePoints || 0) : (curSet?.awayPoints || 0),
         sets: teamKey === 'A' ? (m.setsWonHome || 0) : (m.setsWonAway || 0),
         timeouts: Math.max(0, (m.timeoutsPerSet || 2) - (stats?.timeoutsUsed || 0)),
@@ -1575,6 +1605,7 @@ export class MatchService {
         substitutionsPerSet: m.substitutionsPerSet || 6,
         stats: { kill: stats?.kills || 0, error: stats?.errors || 0, ace: stats?.aces || 0, block: stats?.blocks || 0, dig: stats?.digs || 0, assist: stats?.assists || 0, side_out: stats?.sideoutWins || 0, sideout_attempts: stats?.sideoutAttempts || 0, sideout_wins: stats?.sideoutWins || 0 },
         lineup: onCourt,
+        setLineups,
         bench,
         rotationOrder,
         serverPosition,

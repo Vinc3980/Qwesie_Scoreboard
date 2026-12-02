@@ -5,48 +5,150 @@ import { ScaledStage, ConnectionGuard, OutputErrorBoundary } from '../components
 import { useOutputStream } from '../hooks/useOutputStream.js';
 import { SCENE_COMPONENTS, TEMPLATE_COMPONENTS } from '../features/broadcast/templates.js';
 import { parseOverlayBg } from '../utils/overlay.js';
+import { previewPortrait, previewSetLineups } from '../utils/previewPortrait.js';
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const GRAPHIC_TRANSITION = { duration: 0.5, ease: EASE };
 
 function previewMatch(scenario: string) {
+  const elwak = '#0ea5e9';
+  const navy = '#1d4ed8';
+  const player = (id: string, jerseyNumber: number, name: string, position: string, color: string, extra: Record<string, any> = {}) => ({
+    id,
+    jerseyNumber,
+    name,
+    position,
+    photoUrl: previewPortrait({ initials: name.split(/\s+/).map((s) => s[0]).join(''), label: jerseyNumber, color }),
+    thumbUrl: previewPortrait({ initials: name.split(/\s+/).map((s) => s[0]).join(''), label: jerseyNumber, color }),
+    ...extra,
+  });
+  const aPlayers = [
+    player('a1', 4, 'Kwesi Mensah', 'OH', elwak, { isCaptain: true }),
+    player('a2', 7, 'Yaw Boateng', 'MB', elwak),
+    player('a3', 9, 'Kojo Asante', 'OPP', elwak),
+    player('a4', 2, 'Ama Serwaa', 'S', elwak),
+    player('a5', 11, 'Kofi Adu', 'OH', elwak),
+    player('a6', 5, 'Nana Owusu', 'MB', elwak),
+  ];
+  const aBench = [
+    player('a7', 1, 'Akosua Boateng', 'L', elwak, { isLibero: true }),
+  ];
+  const bPlayers = [
+    player('b1', 3, 'Joseph Tetteh', 'OH', navy, { isCaptain: true }),
+    player('b2', 8, 'Samuel Quaye', 'MB', navy),
+    player('b3', 12, 'Daniel Martey', 'OPP', navy),
+    player('b4', 1, 'Isaac Lamptey', 'S', navy),
+    player('b5', 6, 'Michael Annan', 'OH', navy),
+    player('b6', 10, 'Peter Boadu', 'MB', navy),
+  ];
+  const bBench = [
+    player('b7', 15, 'Emmanuel Torsu', 'L', navy, { isLibero: true }),
+  ];
+  const aSets = previewSetLineups(aPlayers);
+  const bSets = previewSetLineups(bPlayers);
+  const lineupFor = (sets: any[], setNumber: number) =>
+    (sets.find((s) => s.setNumber === setNumber)?.slots || []).slice().sort((a: any, b: any) => a.rotationPos - b.rotationPos);
+
   const base: any = {
     id: 'preview', status: 'LIVE', winner: null, current_set: 3, max_sets: 5, server: 'A',
-    tournament: 'Greater Accra Volleyball League', division: "Men's Division", court: 'Court 1', match_no: '24',
+    tournament: 'Greater Accra Volleyball League', competitionName: 'Greater Accra Volleyball League',
+    competitionLogoUrl: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 80"><rect width="260" height="80" rx="10" fill="#0b1220"/><path d="M10 64h240" stroke="#38bdf8" stroke-width="3"/><text x="20" y="42" font-family="Arial" font-size="24" font-weight="700" fill="#f8fafc">GREATER ACCRA</text><text x="20" y="64" font-family="Arial" font-size="14" letter-spacing="4" fill="#38bdf8">VOLLEYBALL LEAGUE</text></svg>'),
+    division: "Men's Division", court: 'Court 1', match_no: '24',
     match_date: '2026-11-14', referee1: '', referee2: '', started_at: new Date().toISOString(), ended_at: null, server_time: new Date().toISOString(),
     teams: {
-      A: { name: 'ELWAK WINGS', shortName: 'ELW', logoUrl: '/uploads/teams/elwak-wings.svg', primaryColor: '#0ea5e9', secondaryColor: '#0369a1', textColor: '#fff', score: 24, sets: 2, timeouts: 2, timeoutsUsed: 1, timeoutsPerSet: 2, lineup: [
-          { id: 'a1', jerseyNumber: 4, name: 'Kwesi Mensah', position: 'OH', isCaptain: true },
-          { id: 'a2', jerseyNumber: 7, name: 'Yaw Boateng', position: 'MB' },
-          { id: 'a3', jerseyNumber: 9, name: 'Kojo Asante', position: 'OPP' },
-          { id: 'a4', jerseyNumber: 2, name: 'Ama Serwaa', position: 'S' },
-          { id: 'a5', jerseyNumber: 11, name: 'Kofi Adu', position: 'OH' },
-          { id: 'a6', jerseyNumber: 5, name: 'Nana Owusu', position: 'L', isLibero: true },
-        ], bench: [], rotationOrder: [1,2,3,4,5,6], serverPosition: 1, stats: { kill: 18, error: 6, ace: 4, block: 5, dig: 20, assist: 16, side_out: 55, sideout_attempts: 20, sideout_wins: 11 } },
-      B: { name: 'GHANA NAVY', shortName: 'NAVY', logoUrl: '/uploads/teams/ghana-navy.svg', primaryColor: '#1d4ed8', secondaryColor: '#0f172a', textColor: '#fff', score: 22, sets: 1, timeouts: 2, timeoutsUsed: 0, timeoutsPerSet: 2, lineup: [
-          { id: 'b1', jerseyNumber: 3, name: 'Joseph Tetteh', position: 'OH', isCaptain: true },
-          { id: 'b2', jerseyNumber: 8, name: 'Samuel Quaye', position: 'MB' },
-          { id: 'b3', jerseyNumber: 12, name: 'Daniel Martey', position: 'OPP' },
-          { id: 'b4', jerseyNumber: 1, name: 'Isaac Lamptey', position: 'S' },
-          { id: 'b5', jerseyNumber: 6, name: 'Michael Annan', position: 'OH' },
-          { id: 'b6', jerseyNumber: 10, name: 'Peter Boadu', position: 'L', isLibero: true },
-        ], bench: [], rotationOrder: [1,2,3,4,5,6], serverPosition: null, stats: { kill: 15, error: 7, ace: 3, block: 6, dig: 18, assist: 14, side_out: 48, sideout_attempts: 21, sideout_wins: 10 } },
+      A: {
+        name: 'ELWAK WINGS', shortName: 'ELW', logoUrl: '/uploads/teams/elwak-wings.svg',
+        primaryColor: '#0ea5e9', secondaryColor: '#0369a1', textColor: '#fff',
+        coachName: 'Kwame Osei', coachPhotoUrl: previewPortrait({ initials: 'KO', label: '', color: elwak, jersey: false }),
+        assistantCoachName: 'Abena Nyarko',
+        score: 24, sets: 2, timeouts: 2, timeoutsUsed: 1, timeoutsPerSet: 2,
+        lineup: lineupFor(aSets, 3), bench: aBench, setLineups: aSets,
+        rotationOrder: [1, 2, 3, 4, 5, 6], serverPosition: 1,
+        stats: { kill: 18, error: 6, ace: 4, block: 5, dig: 20, assist: 16, side_out: 55, sideout_attempts: 20, sideout_wins: 11 },
+      },
+      B: {
+        name: 'GHANA NAVY', shortName: 'NAVY', logoUrl: '/uploads/teams/ghana-navy.svg',
+        primaryColor: '#1d4ed8', secondaryColor: '#0f172a', textColor: '#fff',
+        coachName: 'Nii Armah', coachPhotoUrl: previewPortrait({ initials: 'NA', label: '', color: navy, jersey: false }),
+        assistantCoachName: null,
+        score: 22, sets: 1, timeouts: 2, timeoutsUsed: 0, timeoutsPerSet: 2,
+        lineup: lineupFor(bSets, 3), bench: bBench, setLineups: bSets,
+        rotationOrder: [1, 2, 3, 4, 5, 6], serverPosition: null,
+        stats: { kill: 15, error: 7, ace: 3, block: 6, dig: 18, assist: 14, side_out: 48, sideout_attempts: 21, sideout_wins: 10 },
+      },
     },
     set_scores: { A: [25,23,24,0,0], B: [20,25,22,0,0] },
     setHistory: [{ number: 1, scoreA: 25, scoreB: 20, winner: 'A' }, { number: 2, scoreA: 23, scoreB: 25, winner: 'B' }, { number: 3, scoreA: 24, scoreB: 22, winner: null }],
     events: [], flags: { setPoint: null, matchPoint: null, setWon: null, matchWon: null, courtSwitchDue: false, isDecidingSet: false, technicalTimeoutDue: false },
     revision: 101, lastEvent: null,
-    rules: { bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, rallyScoring: true, timeoutsPerSet: 2, substitutionsPerSet: 6 },
+    rules: { bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, rallyScoring: true, timeoutsPerSet: 2, substitutionsPerSet: 6, confirmSetEnd: true, playAllSets: false, setsToPlay: 5, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}], tiebreakByTotalPoints: true },
   };
   const m = JSON.parse(JSON.stringify(base));
-  if (scenario === 'setbreak') { m.current_set = 4; m.teams.A.sets = 2; m.teams.B.sets = 1; m.setHistory = [{number:1,scoreA:25,scoreB:20,winner:'A'},{number:2,scoreA:23,scoreB:25,winner:'B'},{number:3,scoreA:25,scoreB:22,winner:'A'}]; m.set_scores={A:[25,23,25,0,0],B:[20,25,22,0,0]}; }
-  else if (scenario === 'timeout') { m.teams.B.timeoutsUsed = 1; m.lastEvent = { id:'e1', seq: 40, team: 'B', action: 'TIMEOUT_CALLED', time: new Date().toISOString(), payload: { type: 'TIMEOUT_CALLED', teamSide: 'AWAY' } }; }
-  else if (scenario === 'final') { m.status='FINISHED'; m.winner='A'; m.teams.A.sets=3; m.teams.B.sets=1; m.setHistory=[{number:1,scoreA:25,scoreB:20,winner:'A'},{number:2,scoreA:23,scoreB:25,winner:'B'},{number:3,scoreA:25,scoreB:22,winner:'A'},{number:4,scoreA:25,scoreB:18,winner:'A'}]; m.set_scores={A:[25,23,25,25,0],B:[20,25,22,18,0]}; }
-  else if (scenario === 'momentum') { m.current_set=4; m.teams.A.sets=2; m.teams.B.sets=1; m.setHistory=[{number:1,scoreA:25,scoreB:20,winner:'A'},{number:2,scoreA:23,scoreB:25,winner:'B'},{number:3,scoreA:25,scoreB:22,winner:'A'},{number:4,scoreA:18,scoreB:16,winner:null}]; }
-  else if (scenario === 'empty' || scenario === 'missing') {
+
+  const renamePlayer = (id: string, name: string) => {
+    const sides = [m.teams.A, m.teams.B];
+    sides.forEach((team: any) => {
+      [team.lineup, team.bench].forEach((list: any[]) => {
+        const row = (list || []).find((p) => p.id === id);
+        if (row) row.name = name;
+      });
+      (team.setLineups || []).forEach((set: any) => {
+        const row = (set.slots || []).find((p: any) => p.id === id);
+        if (row) row.name = name;
+      });
+    });
+  };
+  const clearPhotos = (team: any) => {
+    team.logoUrl = null;
+    team.coachPhotoUrl = null;
+    [team.lineup, team.bench].forEach((list: any[]) => (list || []).forEach((p) => { p.photoUrl = null; p.thumbUrl = null; }));
+    (team.setLineups || []).forEach((set: any) => (set.slots || []).forEach((p: any) => { p.photoUrl = null; p.thumbUrl = null; }));
+  };
+
+  if (scenario === 'six-no-photos') {
+    clearPhotos(m.teams.A);
+    clearPhotos(m.teams.B);
+    m.competitionLogoUrl = null;
+  } else if (scenario === 'six-long-names') {
+    renamePlayer('a1', 'Kwesi Adjei-Mensah');
+    renamePlayer('a2', 'Yaw Boateng-Owusu');
+    renamePlayer('a3', 'Kojo Asante-Agyemang');
+    renamePlayer('a4', 'Ama Serwaa-Bonsu');
+    renamePlayer('a5', 'Kofi Adu-Gyamfi');
+    renamePlayer('a6', 'Nana Owusu-Ansah');
+    renamePlayer('a7', 'Akosua Boateng-Mensah');
+    m.teams.A.name = 'GREATER ACCRA METROPOLITAN WINGS';
+    m.teams.A.shortName = 'GAMW';
+    m.teams.A.coachName = 'Kwame Osei-Bonsu';
+  } else if (scenario === 'six-two-liberos') {
+    const second = player('a8', 13, 'Efua Mensah', 'L', elwak, { isLibero: true });
+    m.teams.A.bench.push(second);
+  } else if (scenario === 'six-no-coach') {
+    m.teams.A.coachName = null;
+    m.teams.A.coachPhotoUrl = null;
+    m.teams.A.assistantCoachName = null;
+  } else if (scenario === 'six-team-b') {
+    m.current_set = 4;
+    m.teams.B.sets = 2;
+  } else if (scenario === 'setbreak') {
+    m.current_set = 4; m.teams.A.sets = 2; m.teams.B.sets = 1;
+    m.setHistory = [{number:1,scoreA:25,scoreB:20,winner:'A'},{number:2,scoreA:23,scoreB:25,winner:'B'},{number:3,scoreA:25,scoreB:22,winner:'A'}];
+    m.set_scores={A:[25,23,25,0,0],B:[20,25,22,0,0]};
+  } else if (scenario === 'timeout') {
+    m.teams.B.timeoutsUsed = 1;
+    m.lastEvent = { id:'e1', seq: 40, team: 'B', action: 'TIMEOUT_CALLED', time: new Date().toISOString(), payload: { type: 'TIMEOUT_CALLED', teamSide: 'AWAY' } };
+  } else if (scenario === 'final') {
+    m.status='FINISHED'; m.winner='A'; m.teams.A.sets=3; m.teams.B.sets=1;
+    m.setHistory=[{number:1,scoreA:25,scoreB:20,winner:'A'},{number:2,scoreA:23,scoreB:25,winner:'B'},{number:3,scoreA:25,scoreB:22,winner:'A'},{number:4,scoreA:25,scoreB:18,winner:'A'}];
+    m.set_scores={A:[25,23,25,25,0],B:[20,25,22,18,0]};
+  } else if (scenario === 'momentum') {
+    m.current_set=4; m.teams.A.sets=2; m.teams.B.sets=1;
+    m.setHistory=[{number:1,scoreA:25,scoreB:20,winner:'A'},{number:2,scoreA:23,scoreB:25,winner:'B'},{number:3,scoreA:25,scoreB:22,winner:'A'},{number:4,scoreA:18,scoreB:16,winner:null}];
+  } else if (scenario === 'empty' || scenario === 'missing') {
     m.tournament = null; m.division = null; m.court = null; m.match_no = null;
     m.teams.A.logoUrl = null; m.teams.B.logoUrl = null; m.teams.A.shortName = 'A'; m.teams.B.shortName = 'B';
     m.teams.A.lineup = []; m.teams.B.lineup = []; m.teams.A.bench = []; m.teams.B.bench = [];
+    m.teams.A.setLineups = []; m.teams.B.setLineups = [];
     m.teams.A.stats = { kill:0,error:0,ace:0,block:0,dig:0,assist:0,side_out:0 }; m.teams.B.stats = { kill:0,error:0,ace:0,block:0,dig:0,assist:0,side_out:0 };
     m.setHistory = []; m.set_scores = { A:[0,0,0,0,0], B:[0,0,0,0,0] };
   }
@@ -146,11 +248,20 @@ export const BroadcastGraphicsPage: React.FC = () => {
     const pmatch = previewMatch(scenario || 'normal');
     const activeScene = forcedScene || sceneParam || 'MATCH_STATS';
     const activeTemplate = forcedTemplate || (activeScene === 'MATCH_STATS' ? 'MATCH_STATISTICS' : activeScene === 'FINAL' ? 'FINAL_MATCH_RESULT' : null);
+    const six = scenario.startsWith('six-');
+    const startingSixPayload: any = six ? {
+      team: scenario === 'six-team-b' ? 'B' : 'A',
+      setNumber: scenario === 'six-team-b' ? 4 : 3,
+      ...(scenario === 'six-square' ? { plateShape: 'square' } : {}),
+      ...(scenario === 'six-blue-court' ? { courtStyle: 'blue' } : {}),
+      ...(scenario === 'six-glass-court' ? { courtStyle: 'glass' } : {}),
+      ...(scenario === 'six-theme-accent' ? { accentSource: 'theme' } : {}),
+    } : {};
     const ps: any = {
       matchId: 'preview',
       scene: activeScene,
       template: activeTemplate,
-      payload: {},
+      payload: startingSixPayload,
       startedAt: new Date().toISOString(),
       scorebug: { visible: true, variant: 'classic', position: 'top-left', scale: 1, showSetHistory: false, showPreMatch: true },
       lock: false,

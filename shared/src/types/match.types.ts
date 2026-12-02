@@ -28,6 +28,8 @@ export interface PlayerOnCourt {
   jerseyNumber?: number | string | null;
   name?: string;
   position?: string | null;
+  /** Rotation slot 1..6 for per-set lineups. */
+  rotationPos?: number | null;
   isCaptain?: boolean;
   isLibero?: boolean;
   photoUrl?: string | null;
@@ -35,6 +37,12 @@ export interface PlayerOnCourt {
   heightCm?: number | null;
   /** Per-match player stats (points, kill, ace, block, dig, …) for graphics/MVP. */
   stats?: Record<string, number>;
+}
+
+/** Starting six for one set, ordered by rotation position (1..6). */
+export interface SetLineup {
+  setNumber: number;
+  slots: PlayerOnCourt[];
 }
 
 export interface TeamMatchState {
@@ -59,6 +67,8 @@ export interface TeamMatchState {
   substitutionsPerSet?: number;
   stats: VolleyballStats;
   lineup: PlayerOnCourt[]; // on-court in rotation order (1..6)
+  /** All recorded starting six lineups, one entry per set. */
+  setLineups?: SetLineup[];
   bench: PlayerOnCourt[];
   rotationOrder: Array<string | number | null>; // 1..6
   serverPosition: number | null; // 1..6
