@@ -153,6 +153,12 @@ export interface MatchState {
   competitionLogoUrl?: string | null;
   division: string;
   divisionId?: string | null;
+  /** Competition/division category (MEN | WOMEN | MIXED) and optional age group. */
+  category?: string | null;
+  competitionCategory?: string | null;
+  competitionAgeGroup?: string | null;
+  divisionCategory?: string | null;
+  divisionAgeGroup?: string | null;
   round?: string | null;
   court: string;
   venueType?: string | null;

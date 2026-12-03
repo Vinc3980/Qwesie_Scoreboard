@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Edit3, Palette, Plus, Search, Trash2, FileText } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { COMPETITION_CATEGORIES, categoryLabel } from '@qwesie/shared';
 import { teamsApi, competitionsApi } from '../services/api.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
@@ -45,13 +46,17 @@ const emptyForm = () => ({
 export const TeamsPage: React.FC = () => {
   const notify = useNotification(); const qc = useQueryClient(); const navigate = useNavigate();
   const [q, setQ] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [editing, setEditing] = useState<any | null>(null);
   const [form, setForm] = useState<any>(emptyForm());
   const [bulkText, setBulkText] = useState('');
   const [bulkPreview, setBulkPreview] = useState<any>(null);
 
   const teamsQ = useQuery({ queryKey: ['teams'], queryFn: teamsApi.list });
-  const teams = (teamsQ.data || []).filter((t: any) => `${t.name} ${t.shortName || ''} ${t.code || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const teams = (teamsQ.data || []).filter((t: any) =>
+    `${t.name} ${t.shortName || ''} ${t.code || ''}`.toLowerCase().includes(q.toLowerCase())
+    && (!categoryFilter || (categoryFilter === '__none__' ? !t.category : t.category === categoryFilter))
+  );
   const compsQ = useQuery({ queryKey: ['competitions'], queryFn: competitionsApi.list });
   const regDivisionsQ = useQuery({ queryKey: ['competition-divisions', form.competitionId], queryFn: () => competitionsApi.divisions(form.competitionId), enabled: !!form.competitionId });
   const regDivisions = (regDivisionsQ.data || []).map((d: any) => typeof d === 'string' ? { id: d, name: d } : d);
@@ -106,7 +111,14 @@ export const TeamsPage: React.FC = () => {
         <Card>
           <CardHeader>
             <CardTitle>Team Directory</CardTitle>
-            <div className="relative w-full md:w-72"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" /><Input className="pl-9" placeholder="Search teams" value={q} onChange={e => setQ(e.target.value)} /></div>
+            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <select className="h-10 rounded-[10px] border border-border-strong bg-surface-sunken px-3 text-sm text-fg" aria-label="Filter by category" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
+                <option value="">All categories</option>
+                {COMPETITION_CATEGORIES.map(c => <option key={c} value={c}>{categoryLabel(c)}</option>)}
+                <option value="__none__">Not set</option>
+              </select>
+              <div className="relative w-full md:w-72"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" /><Input className="pl-9" placeholder="Search teams" value={q} onChange={e => setQ(e.target.value)} /></div>
+            </div>
           </CardHeader>
           {teamsQ.isLoading && <div className="text-sm text-fg-subtle">Loading teams...</div>}
           {teamsQ.error && <div className="text-sm text-danger">{(teamsQ.error as Error).message}</div>}
@@ -117,8 +129,18 @@ export const TeamsPage: React.FC = () => {
                 <div className="flex items-center gap-3 min-w-0">
                   <Avatar src={t.logoThumbUrl || t.logoUrl} name={t.shortName || t.name} size={40} color={t.primaryColor} textColor={t.textColor} rounded="lg" />
                   <div className="min-w-0">
-                    <div className="font-semibold text-fg truncate">{t.name}</div>
+                    <div className="flex items-center gap-2">
+                      <div className="font-semibold text-fg truncate">{t.name}</div>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${t.category ? 'bg-surface-alt text-fg-muted' : 'bg-warning/15 text-warning'}`}>{categoryLabel(t.category)}</span>
+                    </div>
                     <div className="text-xs text-fg-subtle">{t.shortName || t.code || '-'} • {t._count?.players ?? 0} players{t.coachName ? ` • Coach ${t.coachName}` : ''}</div>
+                    {(t.competitionEntries || []).length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {(t.competitionEntries || []).slice(0, 3).map((en: any) => (
+                          <span key={en.id} className="text-[10px] px-1.5 py-0.5 rounded bg-surface-alt text-fg-muted">{en.competition?.name}{en.division ? ` · ${en.division.name}` : ''}</span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

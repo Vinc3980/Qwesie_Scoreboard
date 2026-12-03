@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Download, RefreshCw } from 'lucide-react';
 import { competitionsApi } from '../services/api.js';
+import { categoryLabel } from '@qwesie/shared';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
@@ -10,12 +11,12 @@ import { Label, Select } from '../components/ui/Input.js';
 import { TeamLogo } from '../components/broadcast/TeamLogo.js';
 
 function toCsv(rows: any[]) {
-  const head = ['Rank','Team','Played','Won','Lost','SetsFor','SetsAgainst','SetRatio','PointsFor','PointsAgainst','PointRatio','MatchPoints'];
-  const lines = rows.map(r => [r.rank, r.teamName, r.played, r.won, r.lost, r.setsFor, r.setsAgainst, r.setRatio ?? '', r.pointsFor, r.pointsAgainst, r.pointRatio ?? '', r.matchPoints].join(','));
+  const head = ['Rank','Team','Division','Category','Played','Won','Lost','SetsFor','SetsAgainst','SetRatio','PointsFor','PointsAgainst','PointRatio','MatchPoints'];
+  const lines = rows.map(r => [r.rank, r.teamName, r.divisionName ?? '', r.category ?? '', r.played, r.won, r.lost, r.setsFor, r.setsAgainst, r.setRatio ?? '', r.pointsFor, r.pointsAgainst, r.pointRatio ?? '', r.matchPoints].join(','));
   return [head.join(','), ...lines].join('\n');
 }
 
-function normDivisions(data: any[]): Array<{ id: string; name: string }> {
+function normDivisions(data: any[]): Array<{ id: string; name: string; category?: string | null }> {
   return (data || []).map((d: any) => typeof d === 'string' ? { id: d, name: d } : { id: d.id, name: d.name, ...d });
 }
 
@@ -67,7 +68,10 @@ export const LeaderboardPage: React.FC = () => {
   });
 
   const exportCsv = () => {
-    const rows = division === '__ALL__' ? (allStandingsQ.data || []).flatMap((g:any)=>g.data?.rows||[]) : (standingsQ.data?.rows || []);
+    const decorate = (rows: any[], divisionName?: string | null, category?: string | null) => rows.map(r => ({ ...r, divisionName: divisionName ?? '', category: category ? categoryLabel(category) : '' }));
+    const rows = division === '__ALL__'
+      ? (allStandingsQ.data || []).flatMap((g:any)=>decorate(g.data?.rows||[], g.division?.name, g.division?.category ?? g.data?.category))
+      : decorate(standingsQ.data?.rows || [], selectedDiv?.name, selectedDiv?.category ?? standingsQ.data?.category);
     const blob = new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `standings-${compId}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
 
@@ -78,8 +82,8 @@ export const LeaderboardPage: React.FC = () => {
       <Card>
         <CardHeader><CardTitle>Standings</CardTitle></CardHeader>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
-          <div><Label>Competition</Label><Select value={compId} onChange={e=>{setCompetitionId(e.target.value); setDivision('');}}>{(compsQ.data||[]).map((c:any)=><option key={c.id} value={c.id}>{c.name}{c.season?` (${c.season})`:''}</option>)}</Select></div>
-          <div><Label>Division</Label><Select value={division} onChange={e=>setDivision(e.target.value)}><option value="__ALL__">All divisions</option>{divisions.map((d)=><option key={d.id} value={d.id}>{d.name}</option>)}</Select></div>
+          <div><Label>Competition</Label><Select value={compId} onChange={e=>{setCompetitionId(e.target.value); setDivision('');}}>{(compsQ.data||[]).map((c:any)=><option key={c.id} value={c.id}>{c.name}{c.category?` · ${categoryLabel(c.category)}`:''}{c.season?` (${c.season})`:''}</option>)}</Select></div>
+          <div><Label>Division</Label><Select value={division} onChange={e=>setDivision(e.target.value)}><option value="__ALL__">All divisions</option>{divisions.map((d)=><option key={d.id} value={d.id}>{d.name}{d.category?` (${categoryLabel(d.category)})`:''}</option>)}</Select></div>
           <label className="flex items-end gap-2 text-sm text-fg pb-2"><input type="checkbox" checked={provisional} onChange={e=>setProvisional(e.target.checked)} /> Provisional (include live)</label>
           <label className="flex items-end gap-2 text-sm text-fg pb-2"><input type="checkbox" checked={compact} onChange={e=>setCompact(e.target.checked)} /> Compact</label>
         </div>
@@ -92,7 +96,7 @@ export const LeaderboardPage: React.FC = () => {
         {division === '__ALL__' && allStandingsQ.isLoading && <div className="text-sm text-fg-subtle">Loading standings...</div>}
         {division === '__ALL__' && !allStandingsQ.isLoading && (allStandingsQ.data || []).map((g:any, idx:number) => (
           <div key={g.division?.id || idx} className="mb-6">
-            <div className="text-sm font-semibold text-fg mb-2">{g.division?.name || 'All teams'}</div>
+            <div className="text-sm font-semibold text-fg mb-2">{g.division?.name || 'All teams'}{(g.division?.category || g.data?.category) ? <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-surface-alt text-fg-muted align-middle">{categoryLabel(g.division?.category || g.data?.category)}</span> : null}</div>
             <StandingsTable rows={g.data?.rows||[]} compact={compact} zones={g.data?.qualificationZones||[]} compId={compId} emptyMessage={g.division ? `No teams enrolled in ${g.division.name}.` : 'No teams enrolled.'} />
           </div>
         ))}

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { publicApi } from '../services/api.js';
+import { categoryLabel } from '@qwesie/shared';
 import { exportLeaderboard } from '../utils/leaderboardExport.js';
 
 const CATS: Array<{ id: string; label: string }> = [
@@ -90,7 +91,7 @@ export const PublicPlayerLeaderboardPage: React.FC = () => {
   return (
     <div className={embed ? 'p-3' : 'min-h-screen p-4 md:p-8'} style={{ background: bg, color: text }}>
       <div className={embed ? '' : 'max-w-5xl mx-auto'}>
-        {!embed && <div className="mb-6 flex items-start justify-between gap-4"><div><div className="text-sm text-white/60 uppercase tracking-wider">Player Leaderboard</div><h1 className="text-3xl font-bold">{compQ.data?.name || 'Competition'}</h1><div className="text-white/60">{title}</div></div>
+        {!embed && <div className="mb-6 flex items-start justify-between gap-4"><div><div className="text-sm text-white/60 uppercase tracking-wider">Player Leaderboard</div><h1 className="text-3xl font-bold">{compQ.data?.name || 'Competition'}</h1><div className="text-white/60">{[compQ.data?.category ? categoryLabel(compQ.data.category) : '', compQ.data?.ageGroup || ''].filter(Boolean).join(' · ')}</div><div className="text-white/60">{title}</div></div>
           <div className="flex flex-wrap gap-2">
             <button className="px-3 py-1.5 rounded border border-white/20 bg-white/5 text-sm text-white/80" onClick={() => void exportLeaderboard('png', `${category}.png`, exportOpts)}>PNG</button>
             <button className="px-3 py-1.5 rounded border border-white/20 bg-white/5 text-sm text-white/80" onClick={() => void exportLeaderboard('pdf', `${category}.pdf`, exportOpts)}>PDF</button>
@@ -99,7 +100,7 @@ export const PublicPlayerLeaderboardPage: React.FC = () => {
         </div>}
         <div className="flex flex-wrap gap-2 mb-4">
           {CATS.map(c => <button key={c.id} onClick={() => setCat(c.id)} className={`px-3 py-1.5 rounded text-sm border ${category === c.id ? 'bg-amber-500/20 border-amber-400 text-amber-200' : 'bg-white/5 border-white/15 text-white/80'}`}>{c.label}</button>)}
-          <select className="bg-white/10 border border-white/20 rounded px-3 py-2 text-sm" value={division} onChange={e => setDiv(e.target.value)}><option value="">All divisions</option>{divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
+          <select className="bg-white/10 border border-white/20 rounded px-3 py-2 text-sm" value={division} onChange={e => setDiv(e.target.value)}><option value="">All divisions</option>{divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}{d.category ? ` (${categoryLabel(d.category)})` : ''}</option>)}</select>
           <select className="bg-white/10 border border-white/20 rounded px-3 py-2 text-sm" value={position} onChange={e => setPos(e.target.value)}>{POSITIONS.map(p => <option key={p || 'all'} value={p}>{p || 'All positions'}</option>)}</select>
         </div>
         {coverage?.low && <div className="mb-3 rounded border border-amber-400/40 bg-amber-400/10 text-amber-200 text-xs px-3 py-2">Low data coverage — {coverage.pct ?? 0}% of scoring events have a player attributed.</div>}

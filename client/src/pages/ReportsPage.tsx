@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { ResponsiveContainer, LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip, Legend, BarChart, Bar } from 'recharts';
 import { FileText, Download, TrendingUp, Users, Trophy, Filter } from 'lucide-react';
 import { matchApi } from '../services/api.js';
+import { COMPETITION_CATEGORIES, categoryLabel } from '@qwesie/shared';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
-import { Input, Label } from '../components/ui/Input.js';
+import { Input, Label, Select } from '../components/ui/Input.js';
 
 function downloadCsv(filename: string, rows: string[][]) {
   const csv = rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
@@ -21,10 +22,12 @@ export const ReportsPage: React.FC = () => {
   const [team, setTeam] = useState('');
   const [tournament, setTournament] = useState('');
   const [competition, setCompetition] = useState('');
+  const [category, setCategory] = useState('');
+  const [division, setDivision] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [player, setPlayer] = useState('');
-  const [applied, setApplied] = useState({ team: '', tournament: '', competition: '', dateFrom: '', dateTo: '', player: '' });
+  const [applied, setApplied] = useState({ team: '', tournament: '', competition: '', category: '', division: '', dateFrom: '', dateTo: '', player: '' });
 
   const { data: history, isLoading, error } = useQuery({
     queryKey: ['history-analytics', applied],
@@ -55,8 +58,18 @@ export const ReportsPage: React.FC = () => {
   };
 
   const exportMatchesCsv = () => {
-    const rows: string[][] = [['Match #','Date','Tournament','Competition','Home','Away','Home Sets','Away Sets','Winner','Status']];
-    matches.forEach((m: any) => rows.push([m.match_no, m.match_date, m.tournament, m.competition || '', m.teams.A.name, m.teams.B.name, m.teams.A.sets, m.teams.B.sets, m.winner ? m.teams[m.winner].name : '', m.status]));
+    const rows: string[][] = [['Match #','Date','Tournament','Competition','Category','Division','Home','Away','Home Sets','Away Sets','Winner','Status']];
+    const q = (v: any) => String(v || '').toLowerCase();
+    matches
+      .filter((m: any) => {
+        if (applied.category && (m.category || '') !== applied.category) return false;
+        if (applied.division && !q(m.division).includes(q(applied.division))) return false;
+        if (applied.competition && !q(m.competition).includes(q(applied.competition))) return false;
+        if (applied.tournament && !q(m.tournament).includes(q(applied.tournament))) return false;
+        if (applied.team && !(q(m.teams?.A?.name).includes(q(applied.team)) || q(m.teams?.B?.name).includes(q(applied.team)))) return false;
+        return true;
+      })
+      .forEach((m: any) => rows.push([m.match_no, m.match_date, m.tournament, m.competition || '', m.category ? categoryLabel(m.category) : '', m.division || '', m.teams.A.name, m.teams.B.name, m.teams.A.sets, m.teams.B.sets, m.winner ? m.teams[m.winner].name : '', m.status]));
     downloadCsv('qwesie-matches-summary.csv', rows);
   };
 
@@ -66,15 +79,17 @@ export const ReportsPage: React.FC = () => {
 
       <Card>
         <CardHeader><CardTitle>Filters</CardTitle><Filter className="w-4 h-4 text-fg-muted" /></CardHeader>
-        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-3">
           <div><Label>Tournament</Label><Input value={tournament} onChange={e=>setTournament(e.target.value)} placeholder="Filter tournament" /></div>
           <div><Label>Competition</Label><Input value={competition} onChange={e=>setCompetition(e.target.value)} placeholder="Filter competition" /></div>
+          <div><Label>Category</Label><Select value={category} onChange={e=>setCategory(e.target.value)}><option value="">All categories</option>{COMPETITION_CATEGORIES.map(c => <option key={c} value={c}>{categoryLabel(c)}</option>)}</Select></div>
+          <div><Label>Division</Label><Input value={division} onChange={e=>setDivision(e.target.value)} placeholder="Filter division" /></div>
           <div><Label>Team</Label><Input value={team} onChange={e=>setTeam(e.target.value)} placeholder="Filter team" /></div>
           <div><Label>Player</Label><Input value={player} onChange={e=>setPlayer(e.target.value)} placeholder="Filter player" /></div>
           <div><Label>Date from</Label><Input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} /></div>
           <div><Label>Date to</Label><Input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} /></div>
         </div>
-        <div className="mt-3 flex gap-2"><Button variant="primary" onClick={()=>setApplied({ team, tournament, competition, dateFrom, dateTo, player })}>Apply Filters</Button><Button variant="outline" onClick={()=>{ setTeam(''); setTournament(''); setCompetition(''); setDateFrom(''); setDateTo(''); setPlayer(''); setApplied({ team:'', tournament:'', competition:'', dateFrom:'', dateTo:'', player:'' }); }}>Reset</Button><Button variant="secondary" onClick={()=>window.print()}><FileText className="w-4 h-4" /> Printable / PDF</Button></div>
+        <div className="mt-3 flex gap-2"><Button variant="primary" onClick={()=>setApplied({ team, tournament, competition, category, division, dateFrom, dateTo, player })}>Apply Filters</Button><Button variant="outline" onClick={()=>{ setTeam(''); setTournament(''); setCompetition(''); setCategory(''); setDivision(''); setDateFrom(''); setDateTo(''); setPlayer(''); setApplied({ team:'', tournament:'', competition:'', category:'', division:'', dateFrom:'', dateTo:'', player:'' }); }}>Reset</Button><Button variant="secondary" onClick={()=>window.print()}><FileText className="w-4 h-4" /> Printable / PDF</Button></div>
       </Card>
 
       {isLoading && <Card><div className="py-10 animate-pulse space-y-3"><div className="h-4 w-48 bg-surface-alt rounded mx-auto" /><div className="h-40 bg-surface-alt rounded-[10px] border border-border" /></div></Card>}

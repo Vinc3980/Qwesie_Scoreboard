@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { sanitizeBrandKit } from '@qwesie/shared';
+import { sanitizeBrandKit, normalizeCategory, isCategoryCompatible, categoryLabel } from '@qwesie/shared';
 import { prisma } from '../config/database.js';
 import { getCompetitionStandings, invalidateStandingsCache, normalizePointsRule, normalizeStandingsConfig } from '../services/standings.service.js';
 import { generateRoundRobinSchedule } from '../services/fixtureScheduler.js';
@@ -14,6 +14,31 @@ function parsePointsRule(b: any) {
 function parseStandingsConfig(b: any) {
   if (b.standingsConfig === undefined) return undefined;
   return normalizeStandingsConfig(b.standingsConfig) as any;
+}
+
+/** Returns undefined when the field was not sent, null for an explicit clear. */
+function parseCategoryField(b: any): { value?: any; error?: string } {
+  if (b.category === undefined) return {};
+  if (b.category === null || b.category === '') return { value: null };
+  const category = normalizeCategory(b.category);
+  if (!category) return { error: 'Category must be one of MEN, WOMEN or MIXED' };
+  return { value: category };
+}
+
+function parseAgeGroup(value: any): string | null {
+  if (value === undefined || value === null) return null;
+  const text = String(value).trim();
+  return text ? text.slice(0, 40) : null;
+}
+
+function parsePlannedCount(value: any): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(999, Math.floor(n));
+}
+
+function categoryConflict(teamCategory: any, targetCategory: any) {
+  return !!teamCategory && !!targetCategory && !isCategoryCompatible(teamCategory, targetCategory);
 }
 
 async function shapeCompetition(row: any) {
@@ -44,14 +69,58 @@ export class CompetitionsController {
   static async create(req: Request, res: Response, next: NextFunction) {
     try {
       const b = req.body || {};
-      const data: any = { name: String(b.name || 'Competition'), season: b.season || null, organizer: b.organizer || null, description: b.description || null };
+      const category = parseCategoryField(b);
+      if (category.error) return err(res, 400, category.error);
+      const data: any = {
+        name: String(b.name || 'Competition'),
+        season: b.season || null,
+        organizer: b.organizer || null,
+        description: b.description || null,
+        category: category.value ?? null,
+        ageGroup: parseAgeGroup(b.ageGroup),
+      };
       if (b.logoKey !== undefined) data.logoKey = b.logoKey || null;
       if (b.logoThumbKey !== undefined) data.logoThumbKey = b.logoThumbKey || null;
       if (b.logoUrl !== undefined) data.logoUrl = b.logoUrl || null;
       const pr = parsePointsRule(b); if (pr !== undefined) data.pointsRule = pr as any;
       const sc = parseStandingsConfig(b); if (sc !== undefined) data.standingsConfig = sc;
       if (b.brandKit !== undefined) data.brandKit = (sanitizeBrandKit(b.brandKit) as any) ?? null;
-      const row = await prisma.competition.create({ data });
+
+      const inputs = Array.isArray(b.divisions) ? b.divisions : [];
+      const seen = new Set<string>();
+      const divisions: any[] = [];
+      for (let i = 0; i < inputs.length; i++) {
+        const raw = inputs[i] || {};
+        const name = String(raw.name || '').trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) return err(res, 400, `Duplicate division name: ${name}`);
+        seen.add(key);
+        let divCategory: any = category.value ?? null;
+        if (raw.category !== undefined && raw.category !== null && raw.category !== '') {
+          divCategory = normalizeCategory(raw.category);
+          if (!divCategory) return err(res, 400, `Invalid category for division ${name}`);
+        }
+        divisions.push({
+          name,
+          order: raw.order != null ? Number(raw.order) : i,
+          category: divCategory,
+          ageGroup: parseAgeGroup(raw.ageGroup ?? b.ageGroup),
+          plannedTeamCount: parsePlannedCount(raw.plannedTeamCount),
+          ...(Array.isArray(raw.groupNames) ? { groupNames: raw.groupNames.map((g: any) => String(g).trim()).filter(Boolean) } : {}),
+        });
+      }
+
+      const row = await prisma.$transaction(async (tx) => {
+        const comp = await tx.competition.create({ data });
+        if (divisions.length) {
+          await (tx as any).division.createMany({
+            data: divisions.map((d) => ({ ...d, competitionId: comp.id })),
+          });
+        }
+        return comp;
+      });
+      invalidateStandingsCache(row.id);
       ok(res, shapeCompetitionMedia(row), 'Competition created');
     } catch (e) { next(e); }
   }
@@ -62,10 +131,18 @@ export class CompetitionsController {
       if (!existing) return err(res, 404, 'Competition not found');
       const b = req.body || {}; const data: any = {};
       for (const k of ['name', 'season', 'organizer', 'description', 'logoKey', 'logoThumbKey', 'logoUrl']) if (b[k] !== undefined) data[k] = b[k] || null;
+      const category = parseCategoryField(b);
+      if (category.error) return err(res, 400, category.error);
+      if (category.value !== undefined) data.category = category.value;
+      if (b.ageGroup !== undefined) data.ageGroup = parseAgeGroup(b.ageGroup);
       const pr = parsePointsRule(b); if (pr !== undefined) data.pointsRule = pr as any;
       const sc = parseStandingsConfig(b); if (sc !== undefined) data.standingsConfig = sc;
       if (b.brandKit !== undefined) data.brandKit = (sanitizeBrandKit(b.brandKit) as any) ?? null;
       const row = await prisma.competition.update({ where: { id: req.params.id }, data });
+      // Divisions without an explicit override inherit the competition category.
+      if (data.category !== undefined && data.category !== (existing as any).category) {
+        await (prisma as any).division.updateMany({ where: { competitionId: req.params.id, category: null }, data: { category: data.category } });
+      }
       if (data.logoKey !== undefined && data.logoKey !== (existing as any).logoKey) await deleteStoredKeys([(existing as any).logoKey, (existing as any).logoThumbKey]);
       invalidateStandingsCache(req.params.id);
       ok(res, shapeCompetitionMedia(row), 'Competition updated');
@@ -155,14 +232,21 @@ export class CompetitionsController {
     try {
       const { id } = req.params;
       const b = req.body || {};
+      const competition = await prisma.competition.findUnique({ where: { id } });
+      if (!competition) return err(res, 404, 'Competition not found');
       const name = String(b.name || '').trim();
       if (!name) return err(res, 400, 'Division name is required');
       const max = await (prisma as any).division.aggregate({ where: { competitionId: id }, _max: { order: true } });
       const order = b.order != null ? Number(b.order) : ((max?._max?.order ?? -1) + 1);
       const groupNames = Array.isArray(b.groupNames) ? b.groupNames.map((g: any) => String(g).trim()).filter(Boolean) : undefined;
-      const category = b.category ? String(b.category).toUpperCase() : null;
-      const ageGroup = b.ageGroup ? String(b.ageGroup).trim() : null;
-      const row = await (prisma as any).division.create({ data: { competitionId: id, name, order, category, ageGroup, ...(groupNames ? { groupNames } : {}) } });
+      let category: any = (competition as any).category ?? null;
+      if (b.category !== undefined) {
+        category = b.category === null || b.category === '' ? null : normalizeCategory(b.category);
+        if (b.category !== null && b.category !== '' && !category) return err(res, 400, 'Category must be one of MEN, WOMEN or MIXED');
+      }
+      const ageGroup = b.ageGroup ? String(b.ageGroup).trim() : ((competition as any).ageGroup || null);
+      const plannedTeamCount = parsePlannedCount(b.plannedTeamCount);
+      const row = await (prisma as any).division.create({ data: { competitionId: id, name, order, category, ageGroup, plannedTeamCount, ...(groupNames ? { groupNames } : {}) } });
       invalidateStandingsCache(id);
       ok(res, row, 'Division created');
     } catch (e: any) {
@@ -181,8 +265,12 @@ export class CompetitionsController {
       if (b.name !== undefined) data.name = String(b.name || '').trim();
       if (b.order !== undefined) data.order = Number(b.order) || 0;
       if (b.groupNames !== undefined) data.groupNames = Array.isArray(b.groupNames) ? b.groupNames.map((g: any) => String(g).trim()).filter(Boolean) : null;
-      if (b.category !== undefined) data.category = b.category ? String(b.category).toUpperCase() : null;
+      if (b.category !== undefined) {
+        data.category = b.category === null || b.category === '' ? null : normalizeCategory(b.category);
+        if (b.category !== null && b.category !== '' && !data.category) return err(res, 400, 'Category must be one of MEN, WOMEN or MIXED');
+      }
       if (b.ageGroup !== undefined) data.ageGroup = b.ageGroup ? String(b.ageGroup).trim() : null;
+      if (b.plannedTeamCount !== undefined) data.plannedTeamCount = parsePlannedCount(b.plannedTeamCount);
       if (data.name !== undefined && !data.name) return err(res, 400, 'Division name is required');
       const row = await (prisma as any).division.update({ where: { id: divisionId }, data });
       if (data.name && data.name !== existing.name) {
@@ -219,7 +307,10 @@ export class CompetitionsController {
       const divisionId = typeof req.query.divisionId === 'string' ? req.query.divisionId : undefined;
       const rows = await (prisma as any).competitionTeam.findMany({
         where: { competitionId: id, ...(divisionId ? { divisionId } : {}) },
-        include: { team: { select: { id: true, name: true, shortName: true, logoUrl: true, city: true, country: true } }, division: { select: { id: true, name: true, order: true } } },
+        include: {
+          team: { select: { id: true, name: true, shortName: true, logoUrl: true, city: true, country: true, category: true } },
+          division: { select: { id: true, name: true, order: true, category: true, ageGroup: true, plannedTeamCount: true } },
+        },
         orderBy: [{ division: { order: 'asc' } }, { seed: 'asc' }, { team: { name: 'asc' } }],
       });
       ok(res, rows);
@@ -232,25 +323,45 @@ export class CompetitionsController {
       const b = req.body || {};
       const teamIds: string[] = Array.isArray(b.teamIds) ? b.teamIds.map(String).filter(Boolean) : (b.teamId ? [String(b.teamId)] : []);
       if (!teamIds.length) return err(res, 400, 'teamIds is required');
+      const competition = await prisma.competition.findUnique({ where: { id } });
+      if (!competition) return err(res, 404, 'Competition not found');
       const divisionId = b.divisionId ? String(b.divisionId) : null;
       const group = b.group ? String(b.group).trim() : null;
       const seed = b.seed != null ? Number(b.seed) : null;
+      let division: any = null;
       if (divisionId) {
-        const div = await (prisma as any).division.findFirst({ where: { id: divisionId, competitionId: id } });
-        if (!div) return err(res, 400, 'Division not found in this competition');
+        division = await (prisma as any).division.findFirst({ where: { id: divisionId, competitionId: id } });
+        if (!division) return err(res, 400, 'Division not found in this competition');
       }
+      const teams = await prisma.team.findMany({ where: { id: { in: teamIds } }, select: { id: true, name: true, category: true } as any });
+      const byId = new Map(teams.map((t: any) => [t.id, t]));
+      const missing = teamIds.filter((tid) => !byId.has(tid));
+      if (missing.length) return err(res, 400, `Team not found: ${missing[0]}`);
+      const targetCategory = division?.category ?? (competition as any).category ?? null;
+      const conflicts = teamIds
+        .map((tid) => byId.get(tid))
+        .filter((t: any) => categoryConflict(t?.category, targetCategory));
+      const allowOverride = b.overrideCategory === true || b.allowCategoryMismatch === true;
+      if (conflicts.length && !allowOverride) {
+        const names = conflicts.map((t: any) => t.name).join(', ');
+        return err(res, 409, `Category mismatch: ${names} (${categoryLabel(conflicts[0].category)}) cannot join ${categoryLabel(targetCategory)} ${division ? 'division' : 'competition'}. Confirm the override (and a reason for friendlies) to continue.`);
+      }
+      const overrideReason = allowOverride && conflicts.length ? (b.overrideReason ? String(b.overrideReason).trim().slice(0, 240) : null) : null;
       const results: any[] = [];
       for (const teamId of teamIds) {
         const row = await (prisma as any).competitionTeam.upsert({
           where: { competitionId_teamId: { competitionId: id, teamId } },
-          update: { divisionId, group, ...(seed != null ? { seed } : {}), status: 'ACTIVE' },
-          create: { competitionId: id, teamId, divisionId, group, seed, status: 'ACTIVE' },
-          include: { team: { select: { id: true, name: true, shortName: true, logoUrl: true } }, division: { select: { id: true, name: true } } },
+          update: { divisionId, group, ...(seed != null ? { seed } : {}), status: 'ACTIVE', overrideReason },
+          create: { competitionId: id, teamId, divisionId, group, seed, status: 'ACTIVE', overrideReason },
+          include: {
+            team: { select: { id: true, name: true, shortName: true, logoUrl: true, category: true } },
+            division: { select: { id: true, name: true, category: true, ageGroup: true } },
+          },
         });
         results.push(row);
       }
       invalidateStandingsCache(id);
-      ok(res, { items: results, count: results.length }, 'Teams enrolled');
+      ok(res, { items: results, count: results.length, warnings: conflicts.map((t: any) => `${t.name} category mismatch overridden`) }, 'Teams enrolled');
     } catch (e) { next(e); }
   }
 
@@ -258,18 +369,45 @@ export class CompetitionsController {
     try {
       const { id, entryId } = req.params;
       const b = req.body || {};
-      const existing = await (prisma as any).competitionTeam.findFirst({ where: { id: entryId, competitionId: id } });
+      const existing = await (prisma as any).competitionTeam.findFirst({
+        where: { id: entryId, competitionId: id },
+        include: { team: { select: { id: true, name: true, category: true } } },
+      });
       if (!existing) return err(res, 404, 'Enrollment not found');
+      const competition = await prisma.competition.findUnique({ where: { id } });
+      if (!competition) return err(res, 404, 'Competition not found');
       const data: any = {};
       if (b.divisionId !== undefined) data.divisionId = b.divisionId ? String(b.divisionId) : null;
       if (b.group !== undefined) data.group = b.group ? String(b.group).trim() : null;
       if (b.seed !== undefined) data.seed = b.seed == null || b.seed === '' ? null : Number(b.seed);
       if (b.status !== undefined) data.status = String(b.status || 'ACTIVE');
+      let division: any = null;
       if (data.divisionId) {
-        const div = await (prisma as any).division.findFirst({ where: { id: data.divisionId, competitionId: id } });
-        if (!div) return err(res, 400, 'Division not found in this competition');
+        division = await (prisma as any).division.findFirst({ where: { id: data.divisionId, competitionId: id } });
+        if (!division) return err(res, 400, 'Division not found in this competition');
+      } else if (b.divisionId !== undefined) {
+        division = null;
+      } else {
+        division = existing.divisionId ? await (prisma as any).division.findFirst({ where: { id: existing.divisionId, competitionId: id } }) : null;
       }
-      const row = await (prisma as any).competitionTeam.update({ where: { id: entryId }, data, include: { team: { select: { id: true, name: true, shortName: true, logoUrl: true } }, division: { select: { id: true, name: true } } } });
+      const targetCategory = division?.category ?? (competition as any).category ?? null;
+      const allowOverride = b.overrideCategory === true || b.allowCategoryMismatch === true;
+      if (categoryConflict(existing.team?.category, targetCategory) && !allowOverride) {
+        return err(res, 409, `Category mismatch: ${existing.team?.name || 'Team'} (${categoryLabel(existing.team?.category)}) cannot join ${categoryLabel(targetCategory)}. Confirm the override (and a reason for friendlies) to continue.`);
+      }
+      if (b.overrideReason !== undefined || data.divisionId !== undefined) {
+        data.overrideReason = allowOverride && categoryConflict(existing.team?.category, targetCategory)
+          ? (b.overrideReason ? String(b.overrideReason).trim().slice(0, 240) : null)
+          : null;
+      }
+      const row = await (prisma as any).competitionTeam.update({
+        where: { id: entryId },
+        data,
+        include: {
+          team: { select: { id: true, name: true, shortName: true, logoUrl: true, category: true } },
+          division: { select: { id: true, name: true, category: true, ageGroup: true } },
+        },
+      });
       invalidateStandingsCache(id);
       ok(res, row, 'Enrollment updated');
     } catch (e) { next(e); }
@@ -308,6 +446,10 @@ export class CompetitionsController {
       const byId = new Map(teams.map((t: any) => [t.id, t]));
       const ordered = teamIds.filter(t => byId.has(t));
       const teamNames: Record<string, string> = {}; ordered.forEach(tid => { teamNames[tid] = byId.get(tid)?.name || tid; });
+      const categoryWarnings = divisionCategory
+        ? ordered.filter((tid) => categoryConflict((byId.get(tid) as any)?.category, divisionCategory))
+          .map((tid) => `${(byId.get(tid) as any)?.name || tid} (${categoryLabel((byId.get(tid) as any)?.category)}) does not match the division category (${categoryLabel(divisionCategory)})`)
+        : [];
 
       const courtIds: string[] = Array.isArray(b.courtIds) ? b.courtIds.filter(Boolean) : [];
       let courtsInput: any[] = [];
@@ -348,7 +490,7 @@ export class CompetitionsController {
         competitionId: id,
         group: b.group ? String(b.group) : null,
       }));
-      ok(res, { competitionId: id, divisionId, division: divisionName, category: divisionCategory, preview, conflicts: schedule.conflicts, unmetConstraints: schedule.unmetConstraints, seed: schedule.seed });
+      ok(res, { competitionId: id, divisionId, division: divisionName, category: divisionCategory, preview, conflicts: schedule.conflicts, unmetConstraints: schedule.unmetConstraints, warnings: categoryWarnings, seed: schedule.seed });
     } catch (e) { next(e); }
   }
 

@@ -404,6 +404,7 @@ export const ScorebugDesignerPage: React.FC = () => {
               <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={draft.stacked.showCompetitionName} onChange={e => updateDraft(['stacked','showCompetitionName'], e.target.checked)} /> Comp. name</label>
               <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={draft.stacked.showSetLabel} onChange={e => updateDraft(['stacked','showSetLabel'], e.target.checked)} /> Set label</label>
               <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={draft.stacked.showRound} onChange={e => updateDraft(['stacked','showRound'], e.target.checked)} /> Round/stage</label>
+              <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={draft.stacked.showCategoryDivision} onChange={e => updateDraft(['stacked','showCategoryDivision'], e.target.checked)} /> Category + division</label>
               <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={draft.stacked.showMatchNumber} onChange={e => updateDraft(['stacked','showMatchNumber'], e.target.checked)} /> Match no.</label>
               <label className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={draft.stacked.showCourt} onChange={e => updateDraft(['stacked','showCourt'], e.target.checked)} /> Court</label>
             </div>

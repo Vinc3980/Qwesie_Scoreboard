@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { usePollingFallback } from '../hooks/useSocketHealthy.js';
 import { Archive, Search, Filter, FileText, Calendar, Trophy, Building2 } from 'lucide-react';
 import { matchApi } from '../services/api.js';
+import { categoryLabel, COMPETITION_CATEGORIES } from '@qwesie/shared';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
@@ -16,6 +17,7 @@ export const MatchArchivePage: React.FC = () => {
   const [team, setTeam] = useState('');
   const [tournament, setTournament] = useState('');
   const [competition, setCompetition] = useState('');
+  const [category, setCategory] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -35,14 +37,15 @@ export const MatchArchivePage: React.FC = () => {
       if (dateTo && date > dateTo) return false;
       if (tournament && m.tournament !== tournament) return false;
       if (competition && (m as any).competition !== competition) return false;
+      if (category && ((m as any).category || '') !== category) return false;
       if (team && !(m.teams.A.name === team || m.teams.B.name === team)) return false;
       if (q) {
-        const hay = `${m.match_no} ${m.teams.A.name} ${m.teams.B.name} ${m.tournament} ${(m as any).competition || ''} ${m.court || ''} ${m.winner ? m.teams[m.winner]?.name : ''}`.toLowerCase();
+        const hay = `${m.match_no} ${m.teams.A.name} ${m.teams.B.name} ${m.tournament} ${(m as any).competition || ''} ${(m as any).category || ''} ${(m as any).division || ''} ${m.court || ''} ${m.winner ? m.teams[m.winner]?.name : ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [completed, search, team, tournament, competition, dateFrom, dateTo]);
+  }, [completed, search, team, tournament, competition, category, dateFrom, dateTo]);
 
   const { data: report, isLoading: reportLoading, error: reportError } = useQuery({
     queryKey: ['match-report', selectedId],
@@ -64,6 +67,8 @@ export const MatchArchivePage: React.FC = () => {
     rows.push(['Match', `${report.teams.HOME.name} vs ${report.teams.AWAY.name}`]);
     rows.push(['Tournament', report.match.tournament || '']);
     rows.push(['Competition', report.match.competition || '']);
+    rows.push(['Category', report.match.category ? categoryLabel(report.match.category) : '']);
+    rows.push(['Division', report.match.division || '']);
     rows.push(['Date', report.match.matchDate || '']);
     rows.push(['Final Score (Sets)', `${report.finalScore.homeSets}-${report.finalScore.awaySets}`]);
     rows.push(['Winner', report.match.winningTeam || '']);
@@ -111,6 +116,7 @@ export const MatchArchivePage: React.FC = () => {
           <div><Label>Team</Label><Select value={team} onChange={e=>setTeam(e.target.value)}><option value="">All teams</option>{teamOptions.map(t => <option key={t} value={t}>{t}</option>)}</Select></div>
           <div><Label>Tournament</Label><Select value={tournament} onChange={e=>setTournament(e.target.value)}><option value="">All tournaments</option>{tournamentOptions.map(t => <option key={t} value={t}>{t}</option>)}</Select></div>
           <div><Label>Competition</Label><Select value={competition} onChange={e=>setCompetition(e.target.value)}><option value="">All competitions</option>{competitionOptions.map(t => <option key={t} value={t}>{t}</option>)}</Select></div>
+          <div><Label>Category</Label><Select aria-label="Filter by category" value={category} onChange={e=>setCategory(e.target.value)}><option value="">All categories</option>{COMPETITION_CATEGORIES.map(c => <option key={c} value={c}>{categoryLabel(c)}</option>)}</Select></div>
           <div className="grid grid-cols-2 gap-2 lg:col-span-1 md:col-span-3">
             <div><Label>Date from</Label><Input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} /></div>
             <div><Label>Date to</Label><Input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} /></div>
@@ -129,7 +135,7 @@ export const MatchArchivePage: React.FC = () => {
                 <div className="flex items-center gap-2 mb-1"><Badge variant="finished">Completed</Badge><span className="text-xs text-fg-subtle">#{m.match_no} • {m.match_date}</span></div>
                 <div className="font-bold text-fg">{m.teams.A.name} vs {m.teams.B.name}</div>
                 <div className="text-xs text-fg-muted mt-0.5">Final {m.teams.A.sets}-{m.teams.B.sets} • Winner: {m.winner ? m.teams[m.winner].name : '—'}</div>
-                <div className="text-xs text-fg-subtle mt-1 flex items-center gap-2 flex-wrap"><span className="inline-flex items-center gap-1"><Trophy className="w-3 h-3" />{m.tournament}</span>{(m as any).competition ? <span className="inline-flex items-center gap-1"><Building2 className="w-3 h-3" />{(m as any).competition}</span> : null}</div>
+                <div className="text-xs text-fg-subtle mt-1 flex items-center gap-2 flex-wrap"><span className="inline-flex items-center gap-1"><Trophy className="w-3 h-3" />{m.tournament}</span>{(m as any).competition ? <span className="inline-flex items-center gap-1"><Building2 className="w-3 h-3" />{(m as any).competition}</span> : null}{(m as any).category ? <span className="px-1.5 py-0.5 rounded bg-surface-alt text-fg-muted font-semibold">{categoryLabel((m as any).category)}</span> : null}{(m as any).division ? <span className="text-fg-subtle">· {(m as any).division}</span> : null}</div>
               </button>
             ))}
             {filtered.length > visibleCount && <div className="pt-2 flex justify-center"><Button variant="outline" size="sm" onClick={() => setVisibleCount(c => c + 60)}>Show more ({filtered.length - visibleCount} remaining)</Button></div>}

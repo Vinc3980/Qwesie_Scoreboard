@@ -166,6 +166,7 @@ export class MatchService {
         (update as any).competition = { connect: { id: data.competitionId } };
         const c = await tx.competition.findUnique({ where: { id: data.competitionId } });
         if (c?.name) update.tournamentName = c.name; // display fallback
+        (update as any).category = (c as any)?.category ?? null;
       } else {
         (update as any).competition = { disconnect: true };
       }
@@ -184,7 +185,7 @@ export class MatchService {
       const divisionId = (data as any).divisionId ? String((data as any).divisionId) : null;
       if (divisionId) {
         const div = await (tx as any).division.findUnique({ where: { id: divisionId } });
-        if (div) { (update as any).divisionId = div.id; update.division = clean(div.name, DEFAULT_DIVISION, 60); }
+        if (div) { (update as any).divisionId = div.id; update.division = clean(div.name, DEFAULT_DIVISION, 60); (update as any).category = div.category ?? null; }
         else { (update as any).divisionId = null; }
       } else {
         (update as any).divisionId = null;
@@ -325,7 +326,8 @@ export class MatchService {
       let tournamentName = clean(data.tournament, DEFAULT_TOURNAMENT, 120);
       let competitionId = data.competitionId || null;
       let tournamentId = data.tournamentId || null;
-      if (competitionId) { const c = await tx.competition.findUnique({ where: { id: competitionId } }); if (c?.name) tournamentName = c.name; }
+      let matchCategory: any = null;
+      if (competitionId) { const c = await tx.competition.findUnique({ where: { id: competitionId } }); if (c?.name) tournamentName = c.name; matchCategory = (c as any)?.category ?? null; }
       if (tournamentId) { const t = await tx.tournament.findUnique({ where: { id: tournamentId } }); if (t?.name) tournamentName = t.name; if (t?.competitionId && !competitionId) competitionId = t.competitionId; }
 
       const scheduledAt = parseDateTime(data.scheduledAt || data.match_date) || null;
@@ -337,7 +339,7 @@ export class MatchService {
       let divisionId: string | null = (data as any).divisionId ? String((data as any).divisionId) : null;
       if (divisionId) {
         const div = await (tx as any).division.findUnique({ where: { id: divisionId } });
-        if (div) { divisionId = div.id; divisionName = clean(div.name, DEFAULT_DIVISION, 60); if (!competitionId) competitionId = div.competitionId; }
+        if (div) { divisionId = div.id; divisionName = clean(div.name, DEFAULT_DIVISION, 60); if (!competitionId) competitionId = div.competitionId; matchCategory = div.category ?? matchCategory; }
         else divisionId = null;
       }
 
@@ -351,6 +353,7 @@ export class MatchService {
           tournamentName,
           division: divisionName,
           divisionId: divisionId || undefined,
+          category: matchCategory,
           court: clean(data.court, DEFAULT_COURT, 40),
           venueType: (cleanOpt(data.venueType, 30) || null) as any,
           ruleset: (data.ruleset || null) as any,
@@ -448,9 +451,10 @@ export class MatchService {
         setTransitionMode: true, breakDurationSeconds: true, autoStartNextSet: true, setEndUndoWindowSeconds: true,
         nextSetAutoStartAt: true, nextSetAutoStartSetNumber: true, nextSetAutoStartHeld: true,
         servingSide: true, setsWonHome: true, setsWonAway: true, revision: true,
-        tournamentName: true, division: true, divisionId: true, court: true, venueType: true,
+        tournamentName: true, division: true, divisionId: true, category: true, court: true, venueType: true,
         competitionId: true, tournamentId: true, matchNumber: true, scheduledAt: true,
         startedAt: true, endedAt: true, createdAt: true, homeTeamName: true, awayTeamName: true,
+        divisionRef: { select: { id: true, name: true, category: true } },
         homeTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true } },
         awayTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true } },
         sets: { select: { setNumber: true, homePoints: true, awayPoints: true, winnerSide: true, pendingEnd: true }, orderBy: { setNumber: 'asc' } },
@@ -509,6 +513,8 @@ export class MatchService {
         competitionLogoUrl: resolveStoredUrl((m.competition as any)?.logoKey) || resolveStoredUrl((m.competition as any)?.logoThumbKey) || resolveStoredUrl((m.competition as any)?.logoUrl) || null,
         division: m.division || '',
         divisionId: (m as any).divisionId || null,
+        category: (m as any).category || (m as any).divisionRef?.category || null,
+        divisionCategory: (m as any).divisionRef?.category || null,
         round: (m as any).round || null,
         court: m.court || '',
         venueType: m.venueType || null,
@@ -570,9 +576,10 @@ export class MatchService {
       where: { id: matchId },
       select: {
         id: true, matchNumber: true, scheduledAt: true, court: true, venueType: true, currentSetNumber: true,
-        competition: { select: { name: true, logoKey: true, logoThumbKey: true, logoUrl: true } },
+        competition: { select: { name: true, category: true, ageGroup: true, logoKey: true, logoThumbKey: true, logoUrl: true } },
         tournament: { select: { name: true } },
         tournamentName: true, division: true, divisionId: true,
+        divisionRef: { select: { id: true, name: true, category: true, ageGroup: true } },
         homeTeam: { select: { id: true, name: true, shortName: true, logoKey: true, logoUrl: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
         awayTeam: { select: { id: true, name: true, shortName: true, logoKey: true, logoUrl: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
         homeTeamName: true, awayTeamName: true,
@@ -660,7 +667,10 @@ export class MatchService {
       matchNumber: m.matchNumber || null,
       scheduledAt: m.scheduledAt?.toISOString?.() || m.scheduledAt || null,
       competition: m.competition?.name || m.tournamentName || null,
+      category: (m.competition as any)?.category || m.divisionRef?.category || null,
+      ageGroup: (m.competition as any)?.ageGroup || m.divisionRef?.ageGroup || null,
       division: m.division || null,
+      divisionCategory: m.divisionRef?.category || null,
       court: m.court || null,
       venueType: m.venueType || null,
       referee1: firstRef,
@@ -2424,8 +2434,9 @@ export class MatchService {
         startedAt: true, endedAt: true, homeTeamName: true, awayTeamName: true,
         homeTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
         awayTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
-        competition: { select: { name: true, logoKey: true, logoThumbKey: true, logoUrl: true } },
+        competition: { select: { name: true, category: true, ageGroup: true, logoKey: true, logoThumbKey: true, logoUrl: true } },
         tournament: { select: { name: true } },
+        divisionRef: { select: { id: true, name: true, category: true, ageGroup: true } },
         sets: {
           select: { setNumber: true, homePoints: true, awayPoints: true, targetPoints: true, minDifference: true, status: true, pendingEnd: true, winnerSide: true, servingSide: true },
           orderBy: { setNumber: 'asc' },
@@ -2639,8 +2650,12 @@ export class MatchService {
       tournament: m.tournament?.name || m.competition?.name || m.tournamentName || '',
       competitionName: m.competition?.name || m.tournament?.name || m.tournamentName || null,
       competitionLogoUrl: resolveStoredUrl((m.competition as any)?.logoKey) || resolveStoredUrl((m.competition as any)?.logoThumbKey) || resolveStoredUrl((m.competition as any)?.logoUrl) || null,
+      competitionCategory: (m.competition as any)?.category || null,
+      competitionAgeGroup: (m.competition as any)?.ageGroup || null,
       division: m.division || '',
       divisionId: (m as any).divisionId || null,
+      divisionCategory: (m as any).divisionRef?.category || null,
+      divisionAgeGroup: (m as any).divisionRef?.ageGroup || null,
       round: (m as any).round || null,
       court: m.court || '',
       venueType: (m as any).venueType || null,

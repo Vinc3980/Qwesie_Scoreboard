@@ -16,7 +16,7 @@ import { Badge } from '../components/ui/Badge.js';
 import { useNotification } from '../contexts/NotificationContext.js';
 import { loadSettings } from './SettingsPage.js';
 import { useCurrentMatch } from '../contexts/CurrentMatchContext.js';
-import { parseBulkPlayerRows } from '@qwesie/shared';
+import { parseBulkPlayerRows, categoryLabel, isCategoryCompatible, COMPETITION_CATEGORIES } from '@qwesie/shared';
 import { formatApiError } from '../utils/apiErrors.js';
 import {
   POSITIONS,
@@ -260,7 +260,19 @@ export const MatchSetupWizardPage: React.FC = () => {
   const divisions = (divisionsQ.data || []).map((d: any) => typeof d === 'string' ? { id: d, name: d } : d);
   const enrollmentsQ = useQuery({ queryKey: ['competition-enrollments', form.competitionId, form.divisionId], queryFn: () => competitionsApi.listEnrollments(form.competitionId, form.divisionId ? { divisionId: form.divisionId } : {}), enabled: !!form.competitionId });
   const enrolledTeamIds = new Set(((enrollmentsQ.data || []) as any[]).map((e: any) => e.teamId || e.team?.id).filter(Boolean));
-  const eligibleTeams = form.competitionId && form.divisionId ? (teamsQ.data || []).filter((t: any) => enrolledTeamIds.has(t.id)) : (teamsQ.data || []);
+  const selectedCompetition = (compsQ.data || []).find((c: any) => c.id === form.competitionId);
+  const selectedDivision = divisions.find((d: any) => d.id === form.divisionId);
+  const targetCategory = selectedDivision?.category ?? selectedCompetition?.category ?? null;
+  const allTeams = (teamsQ.data || []) as any[];
+  const divisionTeams = form.competitionId && form.divisionId ? allTeams.filter((t: any) => enrolledTeamIds.has(t.id)) : allTeams;
+  const eligibleTeams = divisionTeams.filter((t: any) => isCategoryCompatible(t.category, targetCategory));
+  const hiddenByCategory = divisionTeams.length - eligibleTeams.length;
+  const selectedHome = allTeams.find((t: any) => t.id === form.homeTeamId);
+  const selectedAway = allTeams.find((t: any) => t.id === form.awayTeamId);
+  const teamCategoryMismatch = !!targetCategory && (
+    (!!selectedHome && !isCategoryCompatible(selectedHome.category, targetCategory))
+    || (!!selectedAway && !isCategoryCompatible(selectedAway.category, targetCategory))
+  );
 
   // When two teams are picked and no competition/division selected, auto-fill from a shared enrollment.
   useEffect(() => {
@@ -642,8 +654,8 @@ export const MatchSetupWizardPage: React.FC = () => {
         <Card>
           <CardHeader><CardTitle>1. Match details</CardTitle></CardHeader>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div><Label>Competition</Label><Select value={form.competitionId} onChange={e=>setForm({...form, competitionId:e.target.value, divisionId:'', division:''})}><option value="">Select competition (or none)</option>{comps.map((c:any)=><option key={c.id} value={c.id}>{c.name} {c.season?`(${c.season})`:''}</option>)}</Select></div>
-            <div><Label>Division</Label><Select value={form.divisionId || ''} onChange={e=>{ const d=divisions.find((x:any)=>x.id===e.target.value); setForm({...form, divisionId: e.target.value, division: d?.name || ''}); }} disabled={!form.competitionId}><option value="">{form.competitionId ? 'Select division' : 'Select competition first'}</option>{divisions.map((d:any)=><option key={d.id} value={d.id}>{d.name}</option>)}</Select></div>
+            <div><Label>Competition</Label><Select value={form.competitionId} onChange={e=>setForm({...form, competitionId:e.target.value, divisionId:'', division:''})}><option value="">Select competition (or none)</option>{comps.map((c:any)=><option key={c.id} value={c.id}>{c.name} {c.season?`(${c.season})`:''}{c.category?` · ${categoryLabel(c.category)}`:''}</option>)}</Select></div>
+            <div><Label>Division</Label><Select value={form.divisionId || ''} onChange={e=>{ const d=divisions.find((x:any)=>x.id===e.target.value); setForm({...form, divisionId: e.target.value, division: d?.name || ''}); }} disabled={!form.competitionId}><option value="">{form.competitionId ? 'Select division' : 'Select competition first'}</option>{divisions.map((d:any)=><option key={d.id} value={d.id}>{d.name}{d.category?` (${categoryLabel(d.category)})`:''}</option>)}</Select>{targetCategory && <div className="text-[11px] text-fg-muted mt-1">Category: {categoryLabel(targetCategory)}</div>}</div>
             <div>
               <Label>Court / Venue</Label>
               <Input
@@ -703,9 +715,15 @@ export const MatchSetupWizardPage: React.FC = () => {
         <Card>
           <CardHeader><CardTitle>2. Teams</CardTitle><Button variant="outline" size="sm" onClick={()=>navigate('/teams')}>+ Create/manage teams</Button></CardHeader>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div><Label htmlFor="home-team-select">Home team</Label><Select id="home-team-select" value={form.homeTeamId} onChange={e=>{setForm({...form, homeTeamId:e.target.value}); setHomeRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,A:false}));}}><option value="">Select team</option>{(eligibleTeams.length ? eligibleTeams : teams).map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''})</option>)}</Select></div>
-            <div><Label htmlFor="away-team-select">Away team</Label><Select id="away-team-select" value={form.awayTeamId} onChange={e=>{setForm({...form, awayTeamId:e.target.value}); setAwayRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,B:false}));}}><option value="">Select team</option>{(eligibleTeams.length ? eligibleTeams : teams).map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''})</option>)}</Select></div>
+            <div><Label htmlFor="home-team-select">Home team</Label><Select id="home-team-select" value={form.homeTeamId} onChange={e=>{setForm({...form, homeTeamId:e.target.value}); setHomeRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,A:false}));}}><option value="">Select team</option>{(eligibleTeams.length ? eligibleTeams : teams).map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''}){t.category?` · ${categoryLabel(t.category)}`:''}</option>)}</Select></div>
+            <div><Label htmlFor="away-team-select">Away team</Label><Select id="away-team-select" value={form.awayTeamId} onChange={e=>{setForm({...form, awayTeamId:e.target.value}); setAwayRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,B:false}));}}><option value="">Select team</option>{(eligibleTeams.length ? eligibleTeams : teams).map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''}){t.category?` · ${categoryLabel(t.category)}`:''}</option>)}</Select></div>
           </div>
+          {hiddenByCategory > 0 && (
+            <div className="mt-2 text-xs text-fg-muted bg-surface-alt border border-border rounded p-2">{hiddenByCategory} enrolled team(s) hidden because their category does not match {categoryLabel(targetCategory)}.</div>
+          )}
+          {teamCategoryMismatch && (
+            <div className="mt-2 text-xs text-warning bg-warning/10 border border-warning/30 rounded p-2">Selected team category does not match {categoryLabel(targetCategory)}. Change the team, division or competition; friendlies can override with a reason.</div>
+          )}
           {form.competitionId && form.divisionId && (form.homeTeamId || form.awayTeamId) && ((form.homeTeamId && !enrolledTeamIds.has(form.homeTeamId)) || (form.awayTeamId && !enrolledTeamIds.has(form.awayTeamId))) && (
             <div className="mt-2 text-xs text-warning bg-warning/10 border border-warning/30 rounded p-2">Selected team is not enrolled in this division. Use an enrolled team or change division (override only for friendlies/playoffs).</div>
           )}

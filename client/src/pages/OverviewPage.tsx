@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePollingFallback } from '../hooks/useSocketHealthy.js';
 import { useNavigate } from 'react-router-dom';
 import { Activity, CalendarClock, CheckCircle2, Circle, Plus, ArrowRight, Tv, Radio, Trophy, ClipboardCheck } from 'lucide-react';
-import { broadcastApi, competitionsApi, matchApi, systemApi } from '../services/api.js';
+import { broadcastApi, competitionsApi, matchApi, systemApi, teamsApi } from '../services/api.js';
+import { COMPETITION_CATEGORIES, categoryLabel } from '@qwesie/shared';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
@@ -44,6 +45,20 @@ export const OverviewPage: React.FC = () => {
   const todayEnd = useMemo(() => { const d = new Date(); d.setHours(23,59,59,999); return d.toISOString(); }, []);
   const todayFxQ = useQuery({ queryKey: ['overview-fixtures', firstCompId, todayStart], queryFn: () => competitionsApi.fixtures(firstCompId!, { from: todayStart, to: todayEnd, limit: 6 }), enabled: !!firstCompId, refetchInterval: poll ?? 30000 });
   const miniLbQ = useQuery({ queryKey: ['overview-standings', firstCompId], queryFn: () => competitionsApi.standings(firstCompId!, {}), enabled: !!firstCompId, refetchInterval: poll ?? 60000 });
+  const teamsQ = useQuery({ queryKey: ['teams'], queryFn: teamsApi.list, staleTime: 60_000 });
+
+  const comps = (compsQ.data || []) as any[];
+  const allTeams = (teamsQ.data || []) as any[];
+  const categorySummary = useMemo(() => {
+    const rows = COMPETITION_CATEGORIES.map((c) => ({
+      key: c as string,
+      label: categoryLabel(c),
+      competitions: comps.filter((x) => x.category === c).length,
+      teams: allTeams.filter((x) => x.category === c).length,
+    }));
+    rows.push({ key: '__none__', label: 'Not set', competitions: comps.filter((x) => !x.category).length, teams: allTeams.filter((x) => !x.category).length });
+    return rows;
+  }, [comps, allTeams]);
 
   const { data: fullMatch } = useQuery({
     queryKey: ['match', matchId],
@@ -157,7 +172,7 @@ export const OverviewPage: React.FC = () => {
               <div className="rounded-[14px] border border-border bg-surface-sunken/50 p-4">
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-xs text-fg-subtle">{m.tournament || 'Tournament'} · {m.division || 'Division'} · {m.court || 'Court'} · No. {m.match_no || '-'}</div>
+                    <div className="text-xs text-fg-subtle flex items-center gap-1.5 flex-wrap">{(m.category || m.competitionCategory) ? <span className="px-1.5 py-0.5 rounded bg-surface-alt text-fg-muted font-semibold">{categoryLabel(m.category || m.competitionCategory)}</span> : null}<span>{m.tournament || 'Tournament'} · {m.division || 'Division'} · {m.court || 'Court'} · No. {m.match_no || '-'}</span></div>
                     <div className="mt-1 font-bold text-fg text-xl truncate font-display tracking-wide">{m.teams?.A?.name || 'Team A'} <span className="text-fg-muted font-medium">vs</span> {m.teams?.B?.name || 'Team B'}</div>
                     <div className="text-xs text-fg-subtle mt-1 num-tabular tabular-nums">Set {m.current_set || 1} · {m.teams?.A?.score ?? 0}-{m.teams?.B?.score ?? 0} · Sets {m.teams?.A?.sets ?? 0}-{m.teams?.B?.sets ?? 0}</div>
                   </div>
@@ -216,6 +231,20 @@ export const OverviewPage: React.FC = () => {
               <div className="flex items-center justify-between"><span className="text-fg-muted">Scorebug visible</span><span className={cn('font-semibold', scorebugVisible || isLiveOrLater ? 'text-success' : 'text-fg-muted')}>{m ? (scorebugVisible || isLiveOrLater ? 'Yes' : 'No') : '-'}</span></div>
               <div className="pt-2"><Button variant="outline" size="sm" className="w-full" onClick={() => window.dispatchEvent(new CustomEvent('qwesie:open-outputs'))}><Tv className="w-4 h-4" /> Open Outputs drawer</Button></div>
             </div>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Categories</CardTitle><Trophy className="w-4 h-4 text-fg-muted" /></CardHeader>
+            <div className="space-y-1.5 text-sm">
+              {categorySummary.map((c) => (
+                <div key={c.key} className="flex items-center justify-between gap-2 py-1 border-b border-border/50 last:border-0">
+                  <span className={cn('font-medium', c.key === '__none__' && c.competitions + c.teams > 0 ? 'text-warning' : 'text-fg')}>{c.label}</span>
+                  <span className="text-xs text-fg-muted">{c.competitions} competition{c.competitions === 1 ? '' : 's'} · {c.teams} team{c.teams === 1 ? '' : 's'}</span>
+                </div>
+              ))}
+            </div>
+            {categorySummary.some((c) => c.key === '__none__' && c.competitions + c.teams > 0) && (
+              <div className="text-[11px] text-warning mt-2">Some existing records have no category yet. Open them to set one.</div>
+            )}
           </Card>
           <Card>
             <CardHeader><CardTitle>Shortcuts</CardTitle><Trophy className="w-4 h-4 text-warning" /></CardHeader>

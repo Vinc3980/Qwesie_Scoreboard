@@ -290,7 +290,7 @@ export const matchApi = {
     return res.data.data;
   },
 
-  getHistoricalAnalytics: async (filters?: { team?: string; tournament?: string; competition?: string; dateFrom?: string; dateTo?: string; player?: string }): Promise<any> => {
+  getHistoricalAnalytics: async (filters?: { team?: string; tournament?: string; competition?: string; category?: string; division?: string; dateFrom?: string; dateTo?: string; player?: string }): Promise<any> => {
     const params = new URLSearchParams();
     if (filters) {
       Object.entries(filters).forEach(([k, v]) => { if (v) params.set(k, String(v)); });

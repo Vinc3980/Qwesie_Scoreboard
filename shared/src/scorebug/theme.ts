@@ -120,6 +120,7 @@ export const scorebugStackedSchema = z.object({
   showCompetitionName: z.boolean().default(true),
   showSetLabel: z.boolean().default(true),
   showRound: z.boolean().default(false),
+  showCategoryDivision: z.boolean().default(false),
   showMatchNumber: z.boolean().default(false),
   showCourt: z.boolean().default(false),
   previousSets: z.enum(['pips', 'columns', 'none']).default('pips'),

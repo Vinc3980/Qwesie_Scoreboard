@@ -193,6 +193,7 @@ model Team {
   competitionEntries CompetitionTeam[]
 
   @@index([name])
+  @@index([category])
   @@map("teams")
 }
 
@@ -229,6 +230,8 @@ model Player {
 model Competition {
   id               String   @id @default(cuid())
   name             String
+  category         CompetitionCategory?
+  ageGroup         String?  @map("age_group")
   season           String?
   organizer        String?
   description      String?
@@ -254,6 +257,7 @@ model Competition {
   leaderboardThemes LeaderboardTheme[] @relation("CompetitionLeaderboardThemes")
 
   @@index([name])
+  @@index([category])
   @@index([scorebugThemeId])
   @@index([leaderboardThemeId])
   @@map("competitions")
@@ -267,6 +271,7 @@ model Division {
   order         Int         @default(0)
   category      CompetitionCategory? @map("category")
   ageGroup      String?     @map("age_group")
+  plannedTeamCount Int      @default(0) @map("planned_team_count")
   groupNames    Json?       @map("group_names")
   createdAt     DateTime    @default(now()) @map("created_at")
   updatedAt     DateTime    @updatedAt @map("updated_at")
@@ -290,6 +295,7 @@ model CompetitionTeam {
   group         String?
   seed          Int?
   status        String      @default("ACTIVE")
+  overrideReason String?    @map("override_reason")
   joinedAt      DateTime    @default(now()) @map("joined_at")
   createdAt     DateTime    @default(now()) @map("created_at")
   updatedAt     DateTime    @updatedAt @map("updated_at")

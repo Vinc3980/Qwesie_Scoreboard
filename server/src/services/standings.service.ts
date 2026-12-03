@@ -260,13 +260,14 @@ export async function getCompetitionStandings(competitionId: string, opts: { div
 
   let divisionName = opts.division || null;
   let divisionId = opts.divisionId || null;
+  let divisionRef: any = null;
   if (divisionId) {
     const div = await (prisma as any).division.findFirst({ where: { id: divisionId, competitionId } });
-    if (div) { divisionName = div.name; divisionId = div.id; }
+    if (div) { divisionName = div.name; divisionId = div.id; divisionRef = div; }
     else divisionId = null;
   } else if (divisionName) {
     const div = await (prisma as any).division.findFirst({ where: { competitionId, name: divisionName } });
-    if (div) divisionId = div.id;
+    if (div) { divisionId = div.id; divisionRef = div; }
   }
 
   const where: any = { competitionId, status: opts.provisional ? { in: ['COMPLETED','LIVE','BETWEEN_SETS','PAUSED','SUSPENDED'] } : 'COMPLETED' };
@@ -308,7 +309,24 @@ export async function getCompetitionStandings(competitionId: string, opts: { div
   const { rows: sortedRows, tieBreakOrder: tbo } = computeStandingsWithSeededRows(rows, matches as any, (competition as any).pointsRule, (competition as any).standingsConfig);
 
   const cfg = normalizeStandingsConfig((competition as any).standingsConfig);
-  const value = { competitionId, competitionName: competition.name, season: competition.season, division: divisionName || null, divisionId: divisionId || null, group: opts.group || null, provisional: !!opts.provisional, tieBreakOrder: tbo, qualificationZones: cfg.qualificationZones || [], rows: sortedRows, generatedAt: new Date().toISOString() };
+  const value = {
+    competitionId,
+    competitionName: competition.name,
+    season: competition.season,
+    category: (competition as any).category || divisionRef?.category || null,
+    competitionCategory: (competition as any).category || null,
+    ageGroup: (competition as any).ageGroup || divisionRef?.ageGroup || null,
+    division: divisionName || null,
+    divisionId: divisionId || null,
+    divisionCategory: divisionRef?.category || null,
+    divisionAgeGroup: divisionRef?.ageGroup || null,
+    group: opts.group || null,
+    provisional: !!opts.provisional,
+    tieBreakOrder: tbo,
+    qualificationZones: cfg.qualificationZones || [],
+    rows: sortedRows,
+    generatedAt: new Date().toISOString(),
+  };
   standingsCache.set(key, { at: Date.now(), value });
   return value;
 }

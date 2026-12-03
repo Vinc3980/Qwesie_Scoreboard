@@ -6,6 +6,7 @@ import {
   defaultScorebugThemeConfig,
   scorebugThemeConfigFromLegacy,
   sanitizeScorebugThemeConfig,
+  categoryDivisionLabel,
 } from '@qwesie/shared';
 
 type TeamKey = 'A' | 'B';
@@ -184,9 +185,16 @@ const StackedScorebug: React.FC<{
   const isDecidingSet = !!(m.flags?.isDecidingSet) || (Number(m.max_sets || 5) > 1 && currentSet === Number(m.max_sets || 5));
   const setLabel = isDecidingSet ? 'DECIDING SET' : `SET ${currentSet}`;
 
+  const categoryDivision = categoryDivisionLabel(
+    asText((m as any).competitionCategory) || asText((m as any).divisionCategory),
+    (m as any).division || round,
+  );
+
   const stripParts: string[] = [];
   if (stCfg.showSetLabel !== false) stripParts.push(setLabel);
-  if (stCfg.showRound && round) stripParts.push(round);
+  // The combined category/division label replaces the plain division label to avoid duplication.
+  if (stCfg.showCategoryDivision && categoryDivision) stripParts.push(categoryDivision);
+  else if (stCfg.showRound && round) stripParts.push(round);
   if (stCfg.showMatchNumber && matchNo) stripParts.push(`M${matchNo}`);
   if (stCfg.showCourt && court) stripParts.push(court);
 

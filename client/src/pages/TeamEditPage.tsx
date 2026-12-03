@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
+import { COMPETITION_CATEGORIES, categoryLabel, isCategoryCompatible } from '@qwesie/shared';
 import { teamsApi, competitionsApi } from '../services/api.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
@@ -20,12 +21,22 @@ const Section: React.FC<{ title: string; defaultOpen?: boolean; children: React.
   </Card>
 );
 
+type EnrollRow = {
+  key: string;
+  id?: string;
+  competitionId: string;
+  originalCompetitionId?: string;
+  divisionId: string;
+  override: boolean;
+  reason: string;
+  saved?: boolean;
+};
+
 const emptyForm = () => ({
   name: '', shortName: '', code: '', city: '', country: '', category: '',
   coachName: '', assistantCoachName: '', managerName: '',
   logo: null as ImageValue | null, coachPhoto: null as ImageValue | null, teamPhoto: null as ImageValue | null,
   primaryColor: '#0ea5e9', secondaryColor: '#0369a1', textColor: '#ffffff',
-  competitionId: '', divisionId: '',
 });
 
 export const TeamEditPage: React.FC = () => {
@@ -38,6 +49,7 @@ export const TeamEditPage: React.FC = () => {
   const [dirty, setDirty] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [bulkPreview, setBulkPreview] = useState<any>(null);
+  const [enrollRows, setEnrollRows] = useState<EnrollRow[]>(() => (isNew ? [{ key: 'new-1', competitionId: '', divisionId: '', override: false, reason: '', saved: false }] : []));
 
   const teamQ = useQuery({ queryKey: ['team', id], queryFn: () => teamsApi.get(id!), enabled: !!id });
   const compsQ = useQuery({ queryKey: ['competitions'], queryFn: competitionsApi.list });
@@ -53,31 +65,75 @@ export const TeamEditPage: React.FC = () => {
       coachPhoto: t.coachPhotoKey || t.coachPhotoUrl ? { key: t.coachPhotoKey || null, thumbKey: t.coachPhotoThumbKey || null, url: t.coachPhotoUrl || null, thumbUrl: t.coachPhotoThumbUrl || t.coachPhotoUrl || null } : null,
       teamPhoto: t.teamPhotoKey || t.teamPhotoUrl ? { key: t.teamPhotoKey || null, thumbKey: t.teamPhotoThumbKey || null, url: t.teamPhotoUrl || null, thumbUrl: t.teamPhotoThumbUrl || t.teamPhotoUrl || null } : null,
       primaryColor: t.primaryColor || '#0ea5e9', secondaryColor: t.secondaryColor || '#0369a1', textColor: t.textColor || '#ffffff',
-      competitionId: '', divisionId: '',
     });
     setDirty(false);
   }, [teamQ.data]);
 
-  const guard = useUnsavedChangesGuard(dirty);
+  useEffect(() => {
+    if (!enrollmentsQ.data) return;
+    setEnrollRows((enrollmentsQ.data as any[]).map((e) => ({
+      key: e.id,
+      id: e.id,
+      competitionId: e.competitionId,
+      originalCompetitionId: e.competitionId,
+      divisionId: e.divisionId || '',
+      override: !!e.overrideReason,
+      reason: e.overrideReason || '',
+      saved: true,
+    })));
+  }, [enrollmentsQ.data]);
 
+  const guard = useUnsavedChangesGuard(dirty);
   const update = (patch: any) => { setForm((f: any) => ({ ...f, ...patch })); setDirty(true); };
+
+  const competitions = (compsQ.data || []) as any[];
+  const competitionsById = useMemo(() => new Map(competitions.map(c => [c.id, c])), [competitions]);
+
+  const rowTarget = (row: EnrollRow) => {
+    const comp = competitionsById.get(row.competitionId);
+    const division = (comp?.divisions || []).find((d: any) => d.id === row.divisionId);
+    return { comp, division, targetCategory: division?.category ?? comp?.category ?? null };
+  };
+  const rowMismatch = (row: EnrollRow) => {
+    const { targetCategory } = rowTarget(row);
+    return !isCategoryCompatible(form.category, targetCategory);
+  };
 
   const saveMut = useMutation({
     mutationFn: async () => {
       const payload: any = {
         name: form.name, shortName: form.shortName, code: form.code || null, city: form.city || null, country: form.country || null,
-        category: form.category || null,
+        category: form.category,
         coachName: form.coachName || null, assistantCoachName: form.assistantCoachName || null, managerName: form.managerName || null,
         logoKey: form.logo?.key || null, logoThumbKey: form.logo?.thumbKey || null, logoUrl: form.logo?.key ? null : (form.logo?.url || null),
         coachPhotoKey: form.coachPhoto?.key || null, coachPhotoThumbKey: form.coachPhoto?.thumbKey || null, coachPhotoUrl: form.coachPhoto?.key ? null : (form.coachPhoto?.url || null),
         teamPhotoKey: form.teamPhoto?.key || null, teamPhotoThumbKey: form.teamPhoto?.thumbKey || null, teamPhotoUrl: form.teamPhoto?.key ? null : (form.teamPhoto?.url || null),
         primaryColor: form.primaryColor, secondaryColor: form.secondaryColor, textColor: form.textColor,
       };
-      if (isNew) return teamsApi.create({ ...payload, competitionId: form.competitionId || undefined, divisionId: form.divisionId || undefined });
+      if (!form.category) throw new Error('Category is required');
+      if (isNew) {
+        const created = await teamsApi.create(payload);
+        const rows = enrollRows.filter(r => r.competitionId);
+        for (const row of rows) {
+          const { targetCategory } = rowTarget(row);
+          if (!isCategoryCompatible(form.category, targetCategory) && !row.override) throw new Error('Confirm the category override for every mismatched enrollment');
+          if (created?.id) {
+            await teamsApi.enroll(created.id, {
+              competitionId: row.competitionId,
+              divisionId: row.divisionId || null,
+              overrideCategory: row.override,
+              overrideReason: row.reason || null,
+            });
+          }
+        }
+        return created;
+      }
       return teamsApi.update(id!, payload);
     },
     onSuccess: (res: any) => {
       qc.invalidateQueries({ queryKey: ['teams'] }); qc.invalidateQueries({ queryKey: ['team', id] });
+      qc.invalidateQueries({ queryKey: ['team-enrollments', res?.id || id] });
+      qc.invalidateQueries({ queryKey: ['competition-enrollments'] });
       notify.success(isNew ? 'Team created' : 'Team updated');
       setDirty(false);
       guard.bypassNext();
@@ -93,34 +149,117 @@ export const TeamEditPage: React.FC = () => {
     onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
   });
 
+  const saveEnrollMut = useMutation({
+    mutationFn: async (row: EnrollRow) => {
+      if (!row.competitionId) throw new Error('Choose a competition');
+      if (rowMismatch(row) && !row.override) throw new Error('Confirm the category override (and a reason for friendlies)');
+      const body: any = { divisionId: row.divisionId || null, overrideCategory: row.override, overrideReason: row.reason || null };
+      if (!row.id || row.originalCompetitionId !== row.competitionId) {
+        if (row.id) await teamsApi.removeEnrollment(id!, row.id);
+        return teamsApi.enroll(id!, { competitionId: row.competitionId, ...body });
+      }
+      return teamsApi.updateEnrollment(id!, row.id, body);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['team-enrollments', id] });
+      qc.invalidateQueries({ queryKey: ['teams'] });
+      notify.success('Enrollment saved');
+    },
+    onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
+  });
+  const removeEnrollMut = useMutation({
+    mutationFn: (entryId: string) => teamsApi.removeEnrollment(id!, entryId),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['team-enrollments', id] }); qc.invalidateQueries({ queryKey: ['teams'] }); notify.success('Enrollment removed'); },
+    onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
+  });
+
+  const addEnrollRow = () => {
+    setEnrollRows(rows => [...rows, { key: `new-${Date.now()}`, competitionId: '', divisionId: '', override: false, reason: '', saved: false }]);
+    setDirty(true);
+  };
+  const patchEnrollRow = (key: string, patch: Partial<EnrollRow>) => {
+    setEnrollRows(rows => rows.map(r => r.key === key ? { ...r, ...patch } : r));
+    setDirty(true);
+  };
+  const removeEnrollRow = (row: EnrollRow) => {
+    if (row.id) {
+      if (!confirm('Remove this enrollment?')) return;
+      removeEnrollMut.mutate(row.id);
+    } else {
+      setEnrollRows(rows => rows.filter(r => r.key !== row.key));
+      setDirty(true);
+    }
+  };
+
   const runBulk = async (dryRun: boolean) => {
     if (!id) return notify.error('Save team first');
     try { const res = await teamsApi.bulkPlayers(id, { text: bulkText, dryRun }); setBulkPreview(res.parsed || res); if (!dryRun) { notify.success(`Imported ${res.createdCount || 0} players`); qc.invalidateQueries({ queryKey: ['team', id] }); setBulkText(''); } } catch (e: any) { notify.error(e?.response?.data?.error?.message || e.message); }
   };
 
-  const selectedComp = (compsQ.data || []).find((c: any) => c.id === form.competitionId);
-  const regDivisions = selectedComp?.divisions || [];
+  const renderEnrollRow = (row: EnrollRow) => {
+    const comp = competitionsById.get(row.competitionId);
+    const divisions = comp?.divisions || [];
+    const { targetCategory } = rowTarget(row);
+    const mismatch = rowMismatch(row);
+    return (
+      <div key={row.key} className="rounded-xl border border-border p-3 space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <div>
+            <Label>Competition</Label>
+            <Select value={row.competitionId} onChange={e => patchEnrollRow(row.key, { competitionId: e.target.value, divisionId: '' })}>
+              <option value="">Select competition</option>
+              {competitions.map((c: any) => <option key={c.id} value={c.id}>{c.name}{c.category ? ` (${categoryLabel(c.category)})` : ''}</option>)}
+            </Select>
+          </div>
+          <div>
+            <Label>Division</Label>
+            <Select value={row.divisionId} onChange={e => patchEnrollRow(row.key, { divisionId: e.target.value })} disabled={!row.competitionId}>
+              <option value="">No division</option>
+              {divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}{d.category ? ` (${categoryLabel(d.category)})` : ''}</option>)}
+            </Select>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="px-2 py-0.5 rounded bg-surface-alt text-fg-muted">Team: {categoryLabel(form.category)}</span>
+          <span className="px-2 py-0.5 rounded bg-surface-alt text-fg-muted">Target: {categoryLabel(targetCategory)}</span>
+          {mismatch && <span className="px-2 py-0.5 rounded bg-warning/15 text-warning font-semibold">Category mismatch</span>}
+          <div className="ml-auto flex gap-1">
+            <Button size="sm" variant="outline" onClick={() => saveEnrollMut.mutate(row)} isLoading={saveEnrollMut.isPending} disabled={!row.competitionId || (mismatch && !row.override)}>{row.id ? 'Save' : 'Enroll'}</Button>
+            <Button size="sm" variant="ghost" onClick={() => removeEnrollRow(row)}><Trash2 className="w-4 h-4" /></Button>
+          </div>
+        </div>
+        {mismatch && (
+          <div className="grid grid-cols-1 md:grid-cols-[auto_1fr] gap-2 items-center rounded-lg border border-warning/30 bg-warning/5 p-2">
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={row.override} onChange={e => patchEnrollRow(row.key, { override: e.target.checked })} /> Override mismatch</label>
+            <Input placeholder="Reason (required for friendlies)" value={row.reason} onChange={e => patchEnrollRow(row.key, { reason: e.target.value })} />
+          </div>
+        )}
+        {!isNew && !!row.id && row.saved && row.originalCompetitionId !== row.competitionId && <div className="text-[11px] text-warning">Saving moves this enrollment to the selected competition.</div>}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 pb-24">
       <UnsavedChangesDialog guard={guard} />
-      <PageHeader eyebrow="Registry" title={isNew ? 'Register Team' : 'Edit Team'} description="Full-page team editor with collapsible sections." actions={<Link to="/teams"><Button variant="outline"><ArrowLeft className="w-4 h-4" />Back to list</Button></Link>} />
+      <PageHeader eyebrow="Registry" title={isNew ? 'Register Team' : 'Edit Team'} description="Category, profile, media and competition enrollments." actions={<Link to="/teams"><Button variant="outline"><ArrowLeft className="w-4 h-4" />Back to list</Button></Link>} />
 
       <Section title="Details">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div><Label>Team name</Label><Input value={form.name} onChange={e => update({ name: e.target.value })} /></div>
+          <div><Label>Team name *</Label><Input value={form.name} onChange={e => update({ name: e.target.value })} /></div>
           <div><Label>Short name</Label><Input value={form.shortName} onChange={e => update({ shortName: e.target.value.toUpperCase().slice(0, 4) })} /></div>
           <div><Label>Code</Label><Input value={form.code} onChange={e => update({ code: e.target.value })} /></div>
-          <div><Label>Category</Label><Select value={form.category || ''} onChange={e => update({ category: e.target.value })}><option value="">None</option><option value="MEN">MEN</option><option value="WOMEN">WOMEN</option><option value="MIXED">MIXED</option></Select></div>
+          <div>
+            <Label>Category *</Label>
+            <Select value={form.category || ''} onChange={e => update({ category: e.target.value })}>
+              <option value="">{isNew ? 'Select category' : 'Not set'}</option>
+              {COMPETITION_CATEGORIES.map(c => <option key={c} value={c}>{categoryLabel(c)}</option>)}
+            </Select>
+          </div>
           <div><Label>City</Label><Input value={form.city || ''} onChange={e => update({ city: e.target.value })} /></div>
           <div><Label>Country</Label><Input value={form.country || ''} onChange={e => update({ country: e.target.value })} /></div>
         </div>
-        {isNew && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div><Label>Competition (optional)</Label><Select value={form.competitionId || ''} onChange={e => update({ competitionId: e.target.value, divisionId: '' })}><option value="">None</option>{(compsQ.data || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></div>
-            <div><Label>Division (optional)</Label><Select value={form.divisionId || ''} onChange={e => update({ divisionId: e.target.value })} disabled={!form.competitionId}><option value="">None</option>{regDivisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></div>
-          </div>
-        )}
+        {!form.category && !isNew && <div className="text-xs text-warning">This legacy team has no category. Choose one so match setup and standings can filter it correctly.</div>}
       </Section>
 
       <Section title="Media & staff">
@@ -144,6 +283,17 @@ export const TeamEditPage: React.FC = () => {
         </div>
       </Section>
 
+      <Section title="Competitions and divisions">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-sm text-fg-muted">Enroll this team and choose its division. Mismatched categories need an override and a reason.</div>
+          <Button variant="outline" size="sm" onClick={addEnrollRow}><Plus className="w-4 h-4" />Add enrollment</Button>
+        </div>
+        <div className="space-y-2">
+          {enrollRows.map(renderEnrollRow)}
+          {!enrollRows.length && <div className="text-sm text-fg-muted">Not enrolled in any competition.</div>}
+        </div>
+      </Section>
+
       <Section title="Players / import" defaultOpen={false}>
         {!id ? <div className="text-sm text-fg-muted">Save the team first to import players.</div> : (
           <div className="space-y-2">
@@ -155,27 +305,13 @@ export const TeamEditPage: React.FC = () => {
         )}
       </Section>
 
-      <Section title="Competitions / enrollments" defaultOpen={false}>
-        {!id ? <div className="text-sm text-fg-muted">Save the team first to manage enrollments.</div> : (
-          <div className="space-y-2">
-            {(enrollmentsQ.data || []).map((en: any) => (
-              <div key={en.id} className="flex items-center gap-2 text-sm p-2 rounded border border-border">
-                <div className="flex-1 min-w-0 truncate">{en.competition?.name || en.competitionId}</div>
-                <div className="text-xs text-fg-muted">{en.division?.name || 'No division'}</div>
-              </div>
-            ))}
-            {!(enrollmentsQ.data || []).length && <div className="text-sm text-fg-muted">Not enrolled in any competition.</div>}
-          </div>
-        )}
-      </Section>
-
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-surface/95 backdrop-blur px-4 py-3">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
           <div className="text-xs text-fg-muted">{dirty ? 'Unsaved changes' : 'All changes saved'}</div>
           <div className="flex gap-2">
             {!isNew && <Button variant="danger" onClick={() => { if (confirm('Delete this team? This cannot be undone.')) deleteMut.mutate(); }} isLoading={deleteMut.isPending}><Trash2 className="w-4 h-4" />Delete</Button>}
             <Button variant="outline" onClick={() => navigate('/teams')}>Cancel</Button>
-            <Button variant="primary" onClick={() => saveMut.mutate()} isLoading={saveMut.isPending} disabled={!form.name.trim()}><Save className="w-4 h-4" />Save</Button>
+            <Button variant="primary" onClick={() => saveMut.mutate()} isLoading={saveMut.isPending} disabled={!form.name.trim() || !form.category}><Save className="w-4 h-4" />Save</Button>
           </div>
         </div>
       </div>

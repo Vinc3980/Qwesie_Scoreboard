@@ -3,6 +3,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Printer, Download, ArrowLeft, FileText } from 'lucide-react';
 import { matchApi } from '../services/api.js';
+import { categoryLabel } from '@qwesie/shared';
 import { CourtDiagram, assignmentsFromArray, type CourtPlayer, type LineupAssignments } from '../components/lineup/CourtDiagram.js';
 import { Avatar } from '../components/ui/Avatar.js';
 import { Button } from '../components/ui/Button.js';
@@ -164,6 +165,7 @@ export const TeamSheetPage: React.FC = () => {
                 {blank ? 'Competition: __________  Division: __________  Date: __________  Match #: __________' : (
                   <>
                     <span className="font-semibold">Competition:</span> {sheet?.competition || '—'}
+                    {sheet?.category ? <> · <span className="font-semibold">Category:</span> {categoryLabel(sheet.category)}{sheet?.ageGroup ? ` ${sheet.ageGroup}` : ''}</> : null}
                     {sheet?.division ? <> · <span className="font-semibold">Division:</span> {sheet.division}</> : null}
                     {' · '}<span className="font-semibold">Date:</span> {sheet?.scheduledAt ? new Date(sheet.scheduledAt).toLocaleString() : '—'}
                     {' · '}<span className="font-semibold">Match #:</span> {sheet?.matchNumber || '—'}

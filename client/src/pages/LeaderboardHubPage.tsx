@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { competitionsApi, leaderboardApi } from '../services/api.js';
+import { categoryLabel } from '@qwesie/shared';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Select, Label, Input } from '../components/ui/Input.js';
@@ -180,8 +181,8 @@ export const LeaderboardHubPage: React.FC = () => {
     <PageHeader eyebrow="League" title="Leaderboard Hub" description="Standings and player leaderboards in one place." actions={<div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => void doExport('csv')}>CSV</Button><Button size="sm" variant="outline" onClick={() => void doExport('png')}>PNG</Button><Button size="sm" variant="outline" onClick={() => void doExport('pdf')}>PDF</Button></div>} />
     <Card>
       <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mb-4">
-        <div><Label>Competition</Label><Select aria-label="Competition" value={compId} onChange={e => { setCompetitionId(e.target.value); setDivision(''); }}>{(compsQ.data || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></div>
-        <div><Label>Division</Label><Select aria-label="Division" value={division} onChange={e => setDivision(e.target.value)}><option value="">All</option>{divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></div>
+        <div><Label>Competition</Label><Select aria-label="Competition" value={compId} onChange={e => { setCompetitionId(e.target.value); setDivision(''); }}>{(compsQ.data || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}{c.category ? ` · ${categoryLabel(c.category)}` : ''}</option>)}</Select></div>
+        <div><Label>Division</Label><Select aria-label="Division" value={division} onChange={e => setDivision(e.target.value)}><option value="">All</option>{divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}{d.category ? ` (${categoryLabel(d.category)})` : ''}</option>)}</Select></div>
         <div><Label>Position</Label><Select aria-label="Position" value={position} onChange={e => setPosition(e.target.value)}>{POSITIONS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</Select></div>
         <div><Label>Board size</Label><div className="flex gap-2"><Select aria-label="Board size" value={String(topN)} onChange={e => setTopN(Number(e.target.value))}><option value="10">Top 10</option><option value="5">Top 5</option><option value="20">Top 20</option><option value="50">Top 50</option></Select>{isPlayerTab && topN !== 10 && <Button size="sm" variant="outline" onClick={() => setTopN(10)}>Top 10</Button>}</div></div>
         <div><Label>Public/Embed links</Label><div className="text-xs text-fg-muted space-y-1"><div><a className="underline" href={`${publicBase}/leaderboard/players`} target="_blank" rel="noreferrer">Players</a> · <a className="underline" href={`${publicBase}/leaderboard/players?category=performanceIndex`} target="_blank" rel="noreferrer">Top 10</a></div><div>Embed: <code>{`${publicBase}/leaderboard/players?category=performanceIndex&embed=1`}</code></div></div></div>

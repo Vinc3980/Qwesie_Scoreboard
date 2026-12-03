@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { publicApi } from '../services/api.js';
+import { categoryLabel } from '@qwesie/shared';
 
 export const PublicCombinedLeaderboardPage: React.FC = () => {
   const { competitionId = '' } = useParams();
@@ -20,8 +21,8 @@ export const PublicCombinedLeaderboardPage: React.FC = () => {
   return (
     <div className={embed ? 'bg-[#0b1220] text-white p-3' : 'min-h-screen bg-[#0b1220] text-white p-4 md:p-8'}>
       <div className={embed ? '' : 'max-w-7xl mx-auto'}>
-        {!embed && <div className="mb-6"><div className="text-sm text-white/60 uppercase tracking-wider">Season Summary</div><h1 className="text-3xl font-bold">{compQ.data?.name || 'Competition'}</h1></div>}
-        <div className="mb-4"><select className="bg-white/10 border border-white/20 rounded px-3 py-2" value={division} onChange={e => setDivision(e.target.value)}><option value="">All divisions</option>{divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
+        {!embed && <div className="mb-6"><div className="text-sm text-white/60 uppercase tracking-wider">Season Summary</div><h1 className="text-3xl font-bold">{compQ.data?.name || 'Competition'}</h1>{(compQ.data?.category || compQ.data?.ageGroup) && <div className="text-white/60">{[compQ.data?.category ? categoryLabel(compQ.data.category) : '', compQ.data?.ageGroup || ''].filter(Boolean).join(' · ')}</div>}</div>}
+        <div className="mb-4"><select className="bg-white/10 border border-white/20 rounded px-3 py-2" value={division} onChange={e => setDivision(e.target.value)}><option value="">All divisions</option>{divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}{d.category ? ` (${categoryLabel(d.category)})` : ''}</option>)}</select></div>
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <div className="bg-white/5 rounded-xl border border-white/10 overflow-auto">
             <div className="px-4 py-3 font-semibold border-b border-white/10">Standings</div>
