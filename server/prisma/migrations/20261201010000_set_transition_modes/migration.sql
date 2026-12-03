@@ -1,4 +1,4 @@
-﻿-- AlterEnum
+-- AlterEnum
 ALTER TYPE "MatchEventType" ADD VALUE IF NOT EXISTS 'SET_REOPENED';
 
 -- AlterTable
