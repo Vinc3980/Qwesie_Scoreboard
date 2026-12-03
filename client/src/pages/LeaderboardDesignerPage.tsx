@@ -6,6 +6,7 @@ import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Input, Label, Select } from '../components/ui/Input.js';
 import { Button } from '../components/ui/Button.js';
 import { defaultLeaderboardThemeConfig, sanitizeLeaderboardThemeConfig, leaderboardContrastWarnings, computeLeaderboardFit, type LeaderboardThemeConfig } from '@qwesie/shared';
+import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
 
 const COLUMNS: Array<{ key: any; label: string }> = [
   { key:'played', label:'P' },{ key:'won', label:'W' },{ key:'lost', label:'L' },{ key:'setsFor', label:'SF' },{ key:'setsAgainst', label:'SA' },{ key:'setRatio', label:'SR' },{ key:'pointsFor', label:'PF' },{ key:'pointsAgainst', label:'PA' },{ key:'pointRatio', label:'PR' },{ key:'matchPoints', label:'Pts' },{ key:'form', label:'Form' },
@@ -112,6 +113,7 @@ export const LeaderboardDesignerPage: React.FC = () => {
   useEffect(()=>{ if (selected) { const cfg = sanitizeLeaderboardThemeConfig(selected.config); setDraft(cfg); setName(selected.name); setSavedSnapshot(JSON.stringify(cfg)); setHistory([]); setFuture([]); } }, [selected?.id]);
 
   const dirty = savedSnapshot !== JSON.stringify(draft);
+  const guard = useUnsavedChangesGuard(dirty);
   const warnings = useMemo(()=>leaderboardContrastWarnings(draft), [draft]);
 
   const updateDraft = (next: LeaderboardThemeConfig) => {
@@ -154,6 +156,7 @@ export const LeaderboardDesignerPage: React.FC = () => {
   const moveCol = (key: string, dir: -1|1) => { const idx = draft.columns.indexOf(key as any); if (idx<0) return; const to = idx+dir; if (to<0||to>=draft.columns.length) return; const cols=[...draft.columns]; const [v]=cols.splice(idx,1); cols.splice(to,0,v); updateDraft({ ...draft, columns: cols as any }); };
 
   return <div className="space-y-6">
+    <UnsavedChangesDialog guard={guard} />
     <PageHeader eyebrow="Design" title="Leaderboard Designer" description="Customize leaderboard look and apply themes." actions={<div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" onClick={undo} disabled={!history.length}>Undo</Button>
       <Button variant="outline" size="sm" onClick={redo} disabled={!future.length}>Redo</Button>

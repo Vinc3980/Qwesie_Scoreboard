@@ -13,6 +13,7 @@ import { courtRouter } from './court.routes.js';
 import { venuesRouter, courtsRouter } from './venues.routes.js';
 import { scorebugThemeRouter } from './scorebugTheme.routes.js';
 import { leaderboardRouter, publicLeaderboardRouter } from './leaderboard.routes.js';
+import { clientErrorsRouter } from './clientErrors.routes.js';
 
 export const apiRouter = Router();
 
@@ -32,6 +33,7 @@ apiRouter.use('/v1/competitions', competitionsRouter);
 apiRouter.use('/v1/public/competitions', publicCompetitionsRouter);
 apiRouter.use('/v1/leaderboards', leaderboardRouter);
 apiRouter.use('/v1/public/leaderboards', publicLeaderboardRouter);
+apiRouter.use('/v1/client-errors', clientErrorsRouter);
 apiRouter.use('/v1/tournaments', tournamentsRouter);
 apiRouter.use('/v1/uploads', uploadsRouter);
 

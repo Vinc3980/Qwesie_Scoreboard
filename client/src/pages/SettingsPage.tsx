@@ -8,6 +8,7 @@ import { Input, Label, Select } from '../components/ui/Input.js';
 import { Modal } from '../components/ui/Modal.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
 import { authApi, venuesApi, courtsApi } from '../services/api.js';
 import { Shield, Server, Sliders, Palette, KeyRound, LogOut, Eye, EyeOff, Save, Tv, Image as ImageIcon } from 'lucide-react';
 import { getStoredTheme, setTheme, subscribeTheme, type ThemeMode } from '../utils/theme.js';
@@ -155,6 +156,7 @@ export const SettingsPage: React.FC = () => {
   const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme());
   const [settings, setSettings] = useState<AppDefaults>(loadSettings);
   const [dirty, setDirty] = useState(false);
+  const guard = useUnsavedChangesGuard(dirty);
 
   const [pwOpen, setPwOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -203,14 +205,15 @@ export const SettingsPage: React.FC = () => {
     } finally { setPwBusy(false); }
   };
 
-  const doLogout = async () => { await logout(); navigate('/login', { replace: true }); };
+  const doLogout = async () => { guard.bypassNext(); await logout(); navigate('/login', { replace: true }); };
   const doLogoutAll = async () => {
-    try { await logoutAll(); notify.success('Signed out everywhere'); navigate('/login', { replace: true }); }
+    try { await logoutAll(); notify.success('Signed out everywhere'); guard.bypassNext(); navigate('/login', { replace: true }); }
     catch (e: any) { notify.error(e?.message || 'Failed'); }
   };
 
   return (
     <div className="space-y-5">
+      <UnsavedChangesDialog guard={guard} />
       <PageHeader eyebrow="Admin" title="Settings" description="Appearance, account, match defaults, output defaults, and branding." actions={<Button variant="primary" onClick={saveAll} disabled={!dirty}><Save className="w-4 h-4" />Save settings</Button>} />
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <Card>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams, useBlocker } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Save } from 'lucide-react';
 import { competitionsApi } from '../services/api.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
@@ -9,6 +9,7 @@ import { Button } from '../components/ui/Button.js';
 import { Input, Label, Select } from '../components/ui/Input.js';
 import { ImageUpload, type ImageValue } from '../components/ui/ImageUpload.js';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
 
 const Section: React.FC<{ title: string; defaultOpen?: boolean; children: React.ReactNode }> = ({ title, defaultOpen = true, children }) => (
   <Card><details open={defaultOpen}><summary className="cursor-pointer list-none"><CardHeader><CardTitle>{title}</CardTitle></CardHeader></summary><div className="pt-2 space-y-3">{children}</div></details></Card>
@@ -33,9 +34,7 @@ export const CompetitionEditPage: React.FC = () => {
     setDirty(false);
   }, [compQ.data]);
 
-  const blocker = useBlocker(dirty);
-  useEffect(() => { if (blocker.state === 'blocked') { if (window.confirm('You have unsaved changes. Leave this page?')) blocker.proceed(); else blocker.reset(); } }, [blocker]);
-  useEffect(() => { const h = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h); }, [dirty]);
+  const guard = useUnsavedChangesGuard(dirty);
   const update = (patch: any) => { setForm((f: any) => ({ ...f, ...patch })); setDirty(true); };
 
   const saveMut = useMutation({
@@ -43,7 +42,7 @@ export const CompetitionEditPage: React.FC = () => {
       const payload: any = { name: form.name, season: form.season || null, organizer: form.organizer || null, description: form.description || null, logoKey: form.logo?.key || null, logoThumbKey: form.logo?.thumbKey || null, logoUrl: form.logo?.key ? null : (form.logo?.url || null), brandKit: form.brandKit || null };
       return isNew ? competitionsApi.create(payload) : competitionsApi.update(id!, payload);
     },
-    onSuccess: (res: any) => { qc.invalidateQueries({ queryKey: ['competitions'] }); qc.invalidateQueries({ queryKey: ['competition', id] }); notify.success(isNew ? 'Competition created' : 'Competition updated'); setDirty(false); if (isNew && res?.id) navigate(`/competitions/${res.id}/edit`, { replace: true }); else navigate('/competitions'); },
+    onSuccess: (res: any) => { qc.invalidateQueries({ queryKey: ['competitions'] }); qc.invalidateQueries({ queryKey: ['competition', id] }); notify.success(isNew ? 'Competition created' : 'Competition updated'); setDirty(false); guard.bypassNext(); if (isNew && res?.id) navigate(`/competitions/${res.id}/edit`, { replace: true }); else navigate('/competitions'); },
     onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
   });
 
@@ -52,6 +51,7 @@ export const CompetitionEditPage: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-24">
+      <UnsavedChangesDialog guard={guard} />
       <PageHeader eyebrow="Structure" title={isNew ? 'Create Competition' : 'Edit Competition'} description="Full-page competition editor with collapsible sections." actions={<Link to="/competitions"><Button variant="outline"><ArrowLeft className="w-4 h-4" />Back to list</Button></Link>} />
 
       <Section title="Details">

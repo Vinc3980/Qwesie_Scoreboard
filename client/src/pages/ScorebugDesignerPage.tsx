@@ -9,6 +9,7 @@ import { Input, Label, Select } from '../components/ui/Input.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { useCurrentMatch } from '../contexts/CurrentMatchContext.js';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
 import { scorebugThemeApi } from '../services/api.js';
 import { cn } from '../utils/cn.js';
 import {
@@ -110,6 +111,7 @@ export const ScorebugDesignerPage: React.FC = () => {
   const [future, setFuture] = useState<ScorebugThemeConfig[]>([]);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(savedConfig) || draftName !== (themes.find(t => t.id === selectedId)?.name || draftName), [draft, savedConfig, draftName, themes, selectedId]);
+  const guard = useUnsavedChangesGuard(dirty);
 
   const loadThemes = useCallback(async () => {
     try {
@@ -333,6 +335,7 @@ export const ScorebugDesignerPage: React.FC = () => {
 
   return (
     <div className="space-y-4" data-testid="scorebug-designer-page">
+      <UnsavedChangesDialog guard={guard} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-2xl font-bold text-fg font-display"><Palette className="w-6 h-6 text-accent" /> Scorebug Designer</div>

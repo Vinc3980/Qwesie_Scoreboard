@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams, useBlocker } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Save, Trash2 } from 'lucide-react';
 import { teamsApi, competitionsApi } from '../services/api.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
@@ -9,6 +9,7 @@ import { Button } from '../components/ui/Button.js';
 import { Input, Label, Select, Textarea } from '../components/ui/Input.js';
 import { ImageUpload, type ImageValue } from '../components/ui/ImageUpload.js';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
 
 const Section: React.FC<{ title: string; defaultOpen?: boolean; children: React.ReactNode }> = ({ title, defaultOpen = true, children }) => (
   <Card>
@@ -57,18 +58,7 @@ export const TeamEditPage: React.FC = () => {
     setDirty(false);
   }, [teamQ.data]);
 
-  const blocker = useBlocker(dirty);
-  useEffect(() => {
-    if (blocker.state === 'blocked') {
-      if (window.confirm('You have unsaved changes. Leave this page?')) blocker.proceed();
-      else blocker.reset();
-    }
-  }, [blocker]);
-  useEffect(() => {
-    const onBeforeUnload = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [dirty]);
+  const guard = useUnsavedChangesGuard(dirty);
 
   const update = (patch: any) => { setForm((f: any) => ({ ...f, ...patch })); setDirty(true); };
 
@@ -90,6 +80,7 @@ export const TeamEditPage: React.FC = () => {
       qc.invalidateQueries({ queryKey: ['teams'] }); qc.invalidateQueries({ queryKey: ['team', id] });
       notify.success(isNew ? 'Team created' : 'Team updated');
       setDirty(false);
+      guard.bypassNext();
       if (isNew && res?.id) navigate(`/teams/${res.id}/edit`, { replace: true });
       else navigate('/teams');
     },
@@ -98,7 +89,7 @@ export const TeamEditPage: React.FC = () => {
 
   const deleteMut = useMutation({
     mutationFn: async () => { if (!id) return; await teamsApi.remove(id); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['teams'] }); notify.success('Team deleted'); setDirty(false); navigate('/teams'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['teams'] }); notify.success('Team deleted'); setDirty(false); guard.bypassNext(); navigate('/teams'); },
     onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
   });
 
@@ -112,6 +103,7 @@ export const TeamEditPage: React.FC = () => {
 
   return (
     <div className="space-y-6 pb-24">
+      <UnsavedChangesDialog guard={guard} />
       <PageHeader eyebrow="Registry" title={isNew ? 'Register Team' : 'Edit Team'} description="Full-page team editor with collapsible sections." actions={<Link to="/teams"><Button variant="outline"><ArrowLeft className="w-4 h-4" />Back to list</Button></Link>} />
 
       <Section title="Details">

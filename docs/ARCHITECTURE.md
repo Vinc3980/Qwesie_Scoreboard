@@ -21,7 +21,7 @@ Qwesie TV is a TypeScript monorepo for professional volleyball live scoring, bro
 ```
 
 ## 3. Frontend structure
-- **Routing/layout**: `client/src/App.tsx`, `client/src/layouts/RootLayout.tsx` (dashboard chrome hidden for `/overlay` and `/broadcast` outputs).
+- **Routing/layout**: `client/src/router.tsx` (data router), `client/src/routes.tsx` (route table + providers), `client/src/layouts/RootLayout.tsx` (dashboard chrome hidden for `/overlay` and `/broadcast` outputs). See `docs/ARCHITECTURE_PROVIDERS.md`.
 - **State/data**: TanStack Query for server state; Socket.IO client (`client/src/services/socket.ts`) for realtime updates; API client (`client/src/services/api.ts`) with normalized errors.
 - **Key modules**:
   - Control: `MatchesPage`, `LiveControlPage`, `OverviewPage`.
