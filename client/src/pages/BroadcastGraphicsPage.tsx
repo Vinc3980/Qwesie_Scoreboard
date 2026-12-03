@@ -177,6 +177,9 @@ const TEMPLATE_TO_SCENE: Record<string, string> = {
   PLAYER_LEADERS: 'PLAYER_SPOTLIGHT',
   PLAYER_LEADERS_GRID: 'MATCH_STATS',
   LEADERBOARD_COMBINED: 'MATCH_STATS',
+  PLAYER_TOP10: 'PLAYER_SPOTLIGHT',
+  SUBSTITUTION: 'PLAYER_SPOTLIGHT',
+  SERVER: 'PLAYER_SPOTLIGHT',
   SCOREBUG: 'PLAY',
 };
 
@@ -204,6 +207,13 @@ const SLUG_TO_TEMPLATE: Record<string, string> = {
   'player-leaders': 'PLAYER_LEADERS',
   'player-leaders-grid': 'PLAYER_LEADERS_GRID',
   'leaderboard-combined': 'LEADERBOARD_COMBINED',
+  'top-10': 'PLAYER_TOP10',
+  'player-top10': 'PLAYER_TOP10',
+  'player-top-10': 'PLAYER_TOP10',
+  'player-of-the-match': 'PLAYER_TOP10',
+  substitution: 'SUBSTITUTION',
+  'libero-replacement': 'SUBSTITUTION',
+  server: 'SERVER',
   'final-result': 'FINAL_MATCH_RESULT',
   'break-slate': 'MATCH_INTRO',
   'timeout': 'MATCH_STATISTICS',
@@ -315,7 +325,7 @@ export const BroadcastGraphicsPage: React.FC = () => {
   const key = `${activeTemplate || activeScene}:${renderSceneState?.version ?? 0}`;
 
   return (
-    <ScaledStage match={match} hideCursor bg={bg}>
+    <ScaledStage match={match} brand={(renderSceneState as any)?.brand || (baseScene as any)?.brand} hideCursor bg={bg}>
       <OutputErrorBoundary onError={setLastError} resetKey={`${revision}:${(match as any)?.id || ''}:${renderSceneState?.version ?? 0}`}>
       <div style={{ width: 1920, height: 1080, position: 'relative', background: 'transparent' }}>
         <AnimatePresence mode="wait" initial={false}>

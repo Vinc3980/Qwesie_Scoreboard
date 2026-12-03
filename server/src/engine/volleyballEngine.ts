@@ -26,6 +26,11 @@ export type EngineEventType =
   | 'REVERSAL'
   | 'NOTE';
 
+export interface SetPointRule {
+  points: number;
+  minDiff: number;
+}
+
 export interface VolleyballRulesConfig {
   bestOfSets: number; // default 5
   setsToWin: number; // default 3
@@ -36,6 +41,10 @@ export interface VolleyballRulesConfig {
   timeoutsPerSet: number; // default 2
   substitutionsPerSet: number; // default 6
   maxSets: number; // default 5
+  playAllSets: boolean; // default false
+  setsToPlay: number; // default bestOfSets
+  setPoints: SetPointRule[]; // per-set target/minDiff; empty => derive from regular/final
+  tiebreakByTotalPoints: boolean; // default true for play-all
 }
 
 export const DEFAULT_RULES: VolleyballRulesConfig = {
@@ -48,6 +57,10 @@ export const DEFAULT_RULES: VolleyballRulesConfig = {
   timeoutsPerSet: 2,
   substitutionsPerSet: 6,
   maxSets: 5,
+  playAllSets: false,
+  setsToPlay: 5,
+  setPoints: [],
+  tiebreakByTotalPoints: true,
 };
 
 export interface EngineEvent {
@@ -146,10 +159,19 @@ export class VolleyballMatchEngine {
     initialServingSide?: TeamSide;
   }) {
     const rules = { ...DEFAULT_RULES, ...(params?.rules || {}) };
-    // enforce consistency
-    rules.maxSets = rules.bestOfSets;
-    if (rules.setsToWin > Math.ceil(rules.bestOfSets / 2)) {
-      rules.setsToWin = Math.ceil(rules.bestOfSets / 2);
+    rules.playAllSets = !!rules.playAllSets;
+    if (rules.playAllSets) {
+      rules.setsToPlay = Math.max(1, Number(rules.setsToPlay || rules.bestOfSets || 3));
+      rules.bestOfSets = rules.setsToPlay;
+      rules.maxSets = rules.setsToPlay;
+      rules.setsToWin = Math.max(1, Math.ceil((rules.setsToPlay + 1) / 2));
+    } else {
+      rules.bestOfSets = Math.max(1, Number(rules.bestOfSets || 5));
+      rules.maxSets = rules.bestOfSets;
+      rules.setsToPlay = rules.bestOfSets;
+      if (rules.setsToWin > Math.ceil(rules.bestOfSets / 2)) {
+        rules.setsToWin = Math.ceil(rules.bestOfSets / 2);
+      }
     }
     this.state = {
       id: params?.id || `match_${Date.now()}`,
@@ -183,16 +205,28 @@ export class VolleyballMatchEngine {
     return evt;
   }
 
+  private getSetRule(setNumber: number): SetPointRule {
+    const cfg = this.state.rules.setPoints?.[setNumber - 1];
+    if (cfg && Number.isFinite(cfg.points)) {
+      return { points: Math.max(1, Number(cfg.points)), minDiff: Math.max(1, Number(cfg.minDiff ?? this.state.rules.minPointDifference)) };
+    }
+    const isFinal = setNumber === this.state.rules.bestOfSets;
+    return {
+      points: isFinal ? this.state.rules.finalSetPoints : this.state.rules.regularSetPoints,
+      minDiff: this.state.rules.minPointDifference,
+    };
+  }
+
   private ensureSetExists(setNumber: number): SetState {
     let set = this.state.sets.find(s => s.setNumber === setNumber);
     if (!set) {
-      const isFinal = setNumber === this.state.rules.bestOfSets;
+      const rule = this.getSetRule(setNumber);
       set = {
         setNumber,
         homePoints: 0,
         awayPoints: 0,
-        targetPoints: isFinal ? this.state.rules.finalSetPoints : this.state.rules.regularSetPoints,
-        minDifference: this.state.rules.minPointDifference,
+        targetPoints: rule.points,
+        minDifference: rule.minDiff,
         status: 'READY',
         servingSide: this.state.servingSide,
         timeoutsUsed: { HOME: 0, AWAY: 0 },
@@ -404,25 +438,48 @@ export class VolleyballMatchEngine {
     return { state: this.state };
   }
 
-  private evaluateMatchCompletion(lastSetWinner: TeamSide, operatorId = 'system') {
-    const { setsToWin, bestOfSets } = this.state.rules;
+  private totalMatchPoints(): Record<TeamSide, number> {
+    return this.state.sets.reduce((acc, s) => {
+      acc.HOME += s.homePoints;
+      acc.AWAY += s.awayPoints;
+      return acc;
+    }, { HOME: 0, AWAY: 0 } as Record<TeamSide, number>);
+  }
+
+  private resolveMatchWinner(): TeamSide | undefined {
     const home = this.state.setsWon.HOME;
     const away = this.state.setsWon.AWAY;
-    if (home >= setsToWin || away >= setsToWin || this.state.currentSetNumber >= bestOfSets) {
-      // if reached max sets played and someone leads by sets after completion logic, decide; normally setsToWin resolves earlier except edge configs
-      if (home >= setsToWin || away >= setsToWin) {
-        this.state.status = 'COMPLETED';
-        this.state.winnerSide = home > away ? 'HOME' : 'AWAY';
-        this.recordEvent({ type: 'MATCH_COMPLETED', teamSide: this.state.winnerSide, operatorId, payload: { setsWon: { ...this.state.setsWon } } });
-        return;
-      }
+    if (home > away) return 'HOME';
+    if (away > home) return 'AWAY';
+    if (this.state.rules.playAllSets && this.state.rules.tiebreakByTotalPoints) {
+      const pts = this.totalMatchPoints();
+      if (pts.HOME > pts.AWAY) return 'HOME';
+      if (pts.AWAY > pts.HOME) return 'AWAY';
     }
+    return undefined;
+  }
+
+  private evaluateMatchCompletion(_lastSetWinner: TeamSide, operatorId = 'system') {
+    const { setsToWin, bestOfSets, playAllSets, setsToPlay } = this.state.rules;
+    const home = this.state.setsWon.HOME;
+    const away = this.state.setsWon.AWAY;
+    const limit = playAllSets ? setsToPlay : bestOfSets;
+
+    const reachedLimit = this.state.currentSetNumber >= limit;
+    const clinched = !playAllSets && (home >= setsToWin || away >= setsToWin);
+
+    if (clinched || reachedLimit) {
+      this.state.status = 'COMPLETED';
+      this.state.winnerSide = this.resolveMatchWinner();
+      this.recordEvent({ type: 'MATCH_COMPLETED', teamSide: this.state.winnerSide, operatorId, payload: { setsWon: { ...this.state.setsWon }, totalPoints: this.totalMatchPoints(), playAllSets } });
+      return;
+    }
+
     // transition to next set
     if (this.state.status !== 'COMPLETED') {
       this.state.status = 'BETWEEN_SETS';
       this.state.currentSetNumber += 1;
       const next = this.ensureSetExists(this.state.currentSetNumber);
-      // next set ready; serving side can be set explicitly by rules/coin toss in future; keep last set winner as default placeholder? better keep previous or undefined
       next.status = 'READY';
       next.servingSide = this.state.servingSide;
       this.recordEvent({ type: 'MATCH_STATUS_CHANGED', operatorId, payload: { status: 'BETWEEN_SETS', nextSet: this.state.currentSetNumber } });

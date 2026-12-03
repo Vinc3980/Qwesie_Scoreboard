@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { VolleyballMatchEngine, EngineError } from '../src/engine/volleyballEngine.js';
+import { VolleyballMatchEngine, EngineError, DEFAULT_RULES } from '../src/engine/volleyballEngine.js';
 
 function winSet(engine: VolleyballMatchEngine, winner: 'HOME' | 'AWAY', loserPoints = 20, setNumber?: number) {
   if (setNumber) {
@@ -273,5 +273,128 @@ describe('VolleyballMatchEngine - complete simulated match (playable via backend
     const completedSets = engine.state.sets.filter(s => s.status === 'COMPLETED');
     expect(completedSets).toHaveLength(5);
     expect(completedSets.every(s => Math.abs(s.homePoints - s.awayPoints) >= s.minDifference)).toBe(true);
+  });
+
+  const scoreN = (engine: VolleyballMatchEngine, side: 'HOME'|'AWAY', n: number) => { for (let i=0;i<n;i++) engine.scorePoint(side,'s'); };
+
+  it('play-all-3: 2-0 lead still leads to set 3 and match completes after set 3', () => {
+    const engine = new VolleyballMatchEngine({ rules: { ...DEFAULT_RULES, bestOfSets: 3, setsToWin: 2, playAllSets: true, setsToPlay: 3, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}] } });
+    engine.startMatch('s');
+    scoreN(engine, 'HOME', 25);
+    expect(engine.state.status).toBe('BETWEEN_SETS');
+    expect(engine.state.setsWon.HOME).toBe(1);
+    engine.startSet(2,'s');
+    scoreN(engine, 'HOME', 25);
+    expect(engine.state.status).toBe('BETWEEN_SETS');
+    expect(engine.state.currentSetNumber).toBe(3);
+    expect(engine.state.setsWon.HOME).toBe(2);
+    engine.startSet(3,'s');
+    expect(engine.state.status).toBe('LIVE');
+    expect(engine.state.currentSetNumber).toBe(3);
+    scoreN(engine, 'AWAY', 15);
+    expect(engine.state.status).toBe('COMPLETED');
+    expect(engine.state.setsWon).toEqual({ HOME: 2, AWAY: 1 });
+    expect(engine.state.winnerSide).toBe('HOME');
+  });
+
+  it('play-all-3: supports 3-0, 2-1, 1-2, 0-3 outcomes', () => {
+    const run = (wins: Array<'HOME'|'AWAY'>) => {
+      const e = new VolleyballMatchEngine({ rules: { ...DEFAULT_RULES, bestOfSets: 3, setsToWin: 2, playAllSets: true, setsToPlay: 3, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}] } });
+      e.startMatch('s');
+      wins.forEach((w, i) => { if (i>0) e.startSet(i+1,'s'); scoreN(e, w, i===2?15:25); if (i<2) expect(e.state.status).toBe('BETWEEN_SETS'); });
+      expect(e.state.status).toBe('COMPLETED');
+      return e.state;
+    };
+    expect(run(['HOME','HOME','HOME']).setsWon).toEqual({HOME:3,AWAY:0});
+    expect(run(['HOME','AWAY','HOME']).setsWon).toEqual({HOME:2,AWAY:1});
+    expect(run(['AWAY','HOME','AWAY']).setsWon).toEqual({HOME:1,AWAY:2});
+    expect(run(['AWAY','AWAY','AWAY']).setsWon).toEqual({HOME:0,AWAY:3});
+  });
+
+  it('play-all-3: tied on sets uses total points tiebreak when configured', () => {
+    const e = new VolleyballMatchEngine({ rules: { ...DEFAULT_RULES, bestOfSets: 3, setsToWin: 2, playAllSets: true, setsToPlay: 3, tiebreakByTotalPoints: true, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}] } });
+    e.startMatch('s');
+    scoreN(e,'HOME',25);
+    e.startSet(2,'s');
+    scoreN(e,'AWAY',25);
+    e.startSet(3,'s');
+    scoreN(e,'HOME',15);
+    expect(e.state.status).toBe('COMPLETED');
+    expect(e.state.setsWon).toEqual({HOME:2,AWAY:1});
+    expect(e.state.winnerSide).toBe('HOME');
+  });
+
+  it('play-all: tied on sets and total points gives no winner when tiebreak disabled', () => {
+    const e = new VolleyballMatchEngine({ rules: { ...DEFAULT_RULES, bestOfSets: 2, setsToWin: 2, playAllSets: true, setsToPlay: 2, tiebreakByTotalPoints: false, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2}] } });
+    e.startMatch('s');
+    scoreN(e,'HOME',25);
+    e.startSet(2,'s');
+    scoreN(e,'AWAY',25);
+    expect(e.state.status).toBe('COMPLETED');
+    expect(e.state.setsWon).toEqual({ HOME: 1, AWAY: 1 });
+    expect(e.state.winnerSide).toBeUndefined();
+  });
+});
+
+describe('VolleyballMatchEngine - rotations and side-outs', () => {
+  it('advances rotation on side-out and keeps server on serve win', () => {
+    const e = new VolleyballMatchEngine({ homeName: 'H', awayName: 'A', initialServingSide: 'HOME' });
+    e.startMatch('t');
+    e.scorePoint('HOME', 't'); // serve hold
+    expect(e.state.sets[0].servingSide).toBe('HOME');
+    expect(e.state.teamStats.HOME.rotations).toBe(0);
+    e.scorePoint('AWAY', 't'); // side-out, AWAY rotates
+    expect(e.state.sets[0].servingSide).toBe('AWAY');
+    expect(e.state.teamStats.AWAY.rotations).toBe(1);
+    expect(e.state.events.some(ev => ev.type === 'ROTATION_ADVANCED' && ev.teamSide === 'AWAY')).toBe(true);
+  });
+
+  it('completes a full 6-rotation cycle', () => {
+    const e = new VolleyballMatchEngine({ initialServingSide: 'HOME' });
+    e.startMatch('t');
+    // force 6 side-outs by alternating who wins rally when receiving
+    let server = 'HOME';
+    for (let i = 0; i < 6; i += 1) {
+      const receiving = server === 'HOME' ? 'AWAY' : 'HOME';
+      e.scorePoint(receiving as any, 't'); // side-out
+      server = receiving;
+    }
+    expect(e.state.teamStats.HOME.rotations + e.state.teamStats.AWAY.rotations).toBe(6);
+  });
+
+  it('server continues on serve win and side-out rotates receiving team', () => {
+    const e = new VolleyballMatchEngine({ initialServingSide: 'HOME' });
+    e.startMatch('t');
+    e.scorePoint('HOME', 't');
+    e.scorePoint('HOME', 't');
+    expect(e.state.sets[0].servingSide).toBe('HOME');
+    expect(e.state.teamStats.HOME.rotations).toBe(0);
+    e.scorePoint('AWAY', 't');
+    expect(e.state.sets[0].servingSide).toBe('AWAY');
+    expect(e.state.teamStats.AWAY.rotations).toBe(1);
+    e.scorePoint('AWAY', 't');
+    expect(e.state.sets[0].servingSide).toBe('AWAY');
+    expect(e.state.teamStats.AWAY.rotations).toBe(1);
+  });
+
+  it('substitution does not create rotation and next side-out still rotates', () => {
+    const e = new VolleyballMatchEngine({ initialServingSide: 'HOME' });
+    e.startMatch('t');
+    e.recordSubstitution('HOME', 1, 12, 't');
+    expect(e.state.teamStats.HOME.rotations).toBe(0);
+    expect(e.state.sets[0].substitutionsUsed.HOME).toBe(1);
+    e.scorePoint('AWAY', 't'); // side-out -> AWAY rotates
+    expect(e.state.sets[0].servingSide).toBe('AWAY');
+    expect(e.state.teamStats.AWAY.rotations).toBe(1);
+  });
+
+  it('reversing a point decrements score (engine best-effort for serving/rotation)', () => {
+    const e = new VolleyballMatchEngine({ initialServingSide: 'HOME' });
+    e.startMatch('t');
+    e.scorePoint('AWAY', 't'); // side-out
+    expect(e.state.sets[0].awayPoints).toBe(1);
+    const pointEvt = [...e.state.events].reverse().find(ev => ev.type === 'POINT_AWARDED')!;
+    e.reverseEvent(pointEvt.id, 't', 'undo side-out');
+    expect(e.state.sets[0].awayPoints).toBe(0);
   });
 });

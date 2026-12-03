@@ -188,6 +188,11 @@ export const matchApi = {
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
     return toMutationResult(res);
   },
+  liberoReplacement: async (data: SubstitutionMutationInput & { playerOutId?: string; playerInId?: string; clientEventId?: string }, matchId?: string): Promise<MutationResult<MatchState>> => {
+    const url = matchId ? `/matches/${matchId}/libero-replacement` : '/matches/libero-replacement';
+    const res = await apiClient.post<ApiResponse<MatchState>>(url, data);
+    return toMutationResult(res);
+  },
 
   undo: async (matchId?: string, clientEventId?: string): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/undo` : '/matches/undo';
@@ -204,6 +209,27 @@ export const matchApi = {
   endSet: async (matchId?: string, data?: { force?: boolean; reason?: string }): Promise<MutationResult<MatchState>> => {
     const url = matchId ? `/matches/${matchId}/end-set` : '/matches/end-set';
     const res = await apiClient.post<ApiResponse<MatchState>>(url, data || {});
+    return toMutationResult(res);
+  },
+
+  holdNextSetAutoStart: async (matchId: string): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/next-set/hold`, {});
+    return toMutationResult(res);
+  },
+  resumeNextSetAutoStart: async (matchId: string): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/next-set/resume`, {});
+    return toMutationResult(res);
+  },
+  startNextSetNow: async (matchId: string): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/next-set/start-now`, {});
+    return toMutationResult(res);
+  },
+  reopenSet: async (matchId: string, setNumber: number, data?: { confirmDiscardNextSet?: boolean; reason?: string }): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets/${setNumber}/reopen`, data || {});
+    return toMutationResult(res);
+  },
+  correctSetScore: async (matchId: string, setNumber: number, data: { homePoints: number; awayPoints: number; reason: string; overrideRules?: boolean }): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets/${setNumber}/correct`, data);
     return toMutationResult(res);
   },
 
@@ -282,6 +308,10 @@ export const teamsApi = {
   update: async (id: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/teams/${id}`, body)).data.data,
   remove: async (id: string) => (await apiClient.delete<ApiResponse<any>>(`/teams/${id}`)).data.data,
   bulkPlayers: async (id: string, body: { text: string; dryRun?: boolean }) => (await apiClient.post<ApiResponse<any>>(`/teams/${id}/players/bulk`, body)).data.data,
+  listEnrollments: async (id: string) => (await apiClient.get<ApiResponse<any[]>>(`/teams/${id}/enrollments`)).data.data,
+  enroll: async (id: string, body: any) => (await apiClient.post<ApiResponse<any>>(`/teams/${id}/enrollments`, body)).data.data,
+  updateEnrollment: async (id: string, entryId: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/teams/${id}/enrollments/${entryId}`, body)).data.data,
+  removeEnrollment: async (id: string, entryId: string) => (await apiClient.delete<ApiResponse<any>>(`/teams/${id}/enrollments/${entryId}`)).data.data,
 };
 
 export const playersApi = {
@@ -290,6 +320,7 @@ export const playersApi = {
   create: async (body: any) => (await apiClient.post<ApiResponse<any>>('/players', body)).data.data,
   update: async (id: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/players/${id}`, body)).data.data,
   remove: async (id: string) => (await apiClient.delete<ApiResponse<any>>(`/players/${id}`)).data.data,
+  import: async (body: any) => (await apiClient.post<ApiResponse<any>>('/players/import', body)).data.data,
 };
 
 export const competitionsApi = {
@@ -300,7 +331,14 @@ export const competitionsApi = {
   remove: async (id: string) => (await apiClient.delete<ApiResponse<any>>(`/competitions/${id}`)).data.data,
   standings: async (id: string, params: any = {}) => (await apiClient.get<ApiResponse<any>>(`/competitions/${id}/standings`, { params })).data.data,
   fixtures: async (id: string, params: any = {}) => (await apiClient.get<ApiResponse<any>>(`/competitions/${id}/fixtures`, { params })).data.data,
-  divisions: async (id: string) => (await apiClient.get<ApiResponse<string[]>>(`/competitions/${id}/divisions`)).data.data,
+  divisions: async (id: string) => (await apiClient.get<ApiResponse<any[]>>(`/competitions/${id}/divisions`)).data.data,
+  createDivision: async (id: string, body: any) => (await apiClient.post<ApiResponse<any>>(`/competitions/${id}/divisions`, body)).data.data,
+  updateDivision: async (id: string, divisionId: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/competitions/${id}/divisions/${divisionId}`, body)).data.data,
+  deleteDivision: async (id: string, divisionId: string, force = false) => (await apiClient.delete<ApiResponse<any>>(`/competitions/${id}/divisions/${divisionId}`, { params: force ? { force: 'true' } : undefined })).data.data,
+  listEnrollments: async (id: string, params: any = {}) => (await apiClient.get<ApiResponse<any[]>>(`/competitions/${id}/teams`, { params })).data.data,
+  enrollTeams: async (id: string, body: any) => (await apiClient.post<ApiResponse<any>>(`/competitions/${id}/teams`, body)).data.data,
+  updateEnrollment: async (id: string, entryId: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/competitions/${id}/teams/${entryId}`, body)).data.data,
+  removeEnrollment: async (id: string, entryId: string) => (await apiClient.delete<ApiResponse<any>>(`/competitions/${id}/teams/${entryId}`)).data.data,
   generateFixturesPreview: async (id: string, body: any) => (await apiClient.post<ApiResponse<any>>(`/competitions/${id}/fixtures/generate-preview`, body)).data.data,
   commitFixtures: async (id: string, body: any) => (await apiClient.post<ApiResponse<any>>(`/competitions/${id}/fixtures/generate-commit`, body)).data.data,
 };
@@ -319,6 +357,9 @@ export const leaderboardApi = {
   importTheme: async (body: any) => (await apiClient.post<ApiResponse<any>>('/leaderboards/themes/import', body)).data.data,
   resolveTheme: async (params: any = {}) => (await apiClient.get<ApiResponse<any>>('/leaderboards/themes/resolve', { params })).data.data,
   playerLeaderboard: async (competitionId: string, params: any = {}) => (await apiClient.get<ApiResponse<any>>(`/leaderboards/competition/${competitionId}/players`, { params })).data.data,
+  performanceConfig: async (competitionId: string) => (await apiClient.get<ApiResponse<any>>(`/leaderboards/competition/${competitionId}/performance-config`)).data.data,
+  savePerformanceConfig: async (competitionId: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/leaderboards/competition/${competitionId}/performance-config`, body)).data.data,
+  playerOfTheMatch: async (matchId: string) => (await apiClient.get<ApiResponse<any>>(`/leaderboards/match/${matchId}/player-of-the-match`)).data.data,
   combined: async (competitionId: string, params: any = {}) => (await apiClient.get<ApiResponse<any>>(`/leaderboards/competition/${competitionId}/combined`, { params })).data.data,
 };
 
@@ -328,6 +369,8 @@ export const publicApi = {
   fixtures: async (id: string, params: any = {}) => (await axios.get(`/api/v1/public/competitions/${id}/fixtures`, { params })).data.data,
   divisions: async (id: string) => (await axios.get(`/api/v1/public/competitions/${id}/divisions`)).data.data,
   playerLeaderboard: async (competitionId: string, params: any = {}) => (await axios.get(`/api/v1/public/leaderboards/competition/${competitionId}/players`, { params })).data.data,
+  performanceConfig: async (competitionId: string) => (await axios.get(`/api/v1/public/leaderboards/competition/${competitionId}/performance-config`)).data.data,
+  playerOfTheMatch: async (matchId: string) => (await axios.get(`/api/v1/public/leaderboards/match/${matchId}/player-of-the-match`)).data.data,
   combined: async (competitionId: string, params: any = {}) => (await axios.get(`/api/v1/public/leaderboards/competition/${competitionId}/combined`, { params })).data.data,
   leaderboardTheme: async (id: string) => (await axios.get(`/api/v1/public/leaderboards/themes/${id}`)).data.data,
   leaderboardThemes: async (competitionId?: string) => (await axios.get(`/api/v1/public/leaderboards/themes`, { params: competitionId ? { competitionId } : undefined })).data.data,
@@ -352,6 +395,20 @@ export const systemApi = {
   info: async (): Promise<SystemInfo> => (await apiClient.get<ApiResponse<SystemInfo>>('/system/info')).data.data,
   activeCourtMatch: async (court: string): Promise<{ court: string; courtKey?: string | null; matchId: string | null; status: string | null; source?: string; onAirMatchId?: string | null; match?: any }> => (await apiClient.get<ApiResponse<any>>(`/system/courts/${encodeURIComponent(court)}/active`)).data.data,
   setActiveCourtMatch: async (court: string, matchId: string | null): Promise<any> => (await apiClient.post<ApiResponse<any>>(`/system/courts/${encodeURIComponent(court)}/active`, { matchId })).data.data,
+  getGlobalBrand: async (): Promise<any> => (await apiClient.get<ApiResponse<any>>('/system/brand/global')).data.data,
+  setGlobalBrand: async (brandKit: any): Promise<any> => (await apiClient.put<ApiResponse<any>>('/system/brand/global', { brandKit })).data.data,
+};
+
+export const venuesApi = {
+  list: async () => (await apiClient.get<ApiResponse<any[]>>('/venues')).data.data,
+  create: async (body: any) => (await apiClient.post<ApiResponse<any>>('/venues', body)).data.data,
+  update: async (id: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/venues/${id}`, body)).data.data,
+};
+
+export const courtsApi = {
+  list: async () => (await apiClient.get<ApiResponse<any[]>>('/courts')).data.data,
+  create: async (body: any) => (await apiClient.post<ApiResponse<any>>('/courts', body)).data.data,
+  update: async (id: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/courts/${id}`, body)).data.data,
 };
 
 export const broadcastApi = {
@@ -391,7 +448,7 @@ export const broadcastApi = {
     const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/scene`, body);
     return res.data.data;
   },
-  setAutoTriggers: async (matchId: string, body: { setBreakSeconds?: number; timeoutSeconds?: number; setBreakEnabled?: boolean; timeoutEnabled?: boolean; finalEnabled?: boolean; midMatchAfterSet?: number | null; midMatchSeconds?: number; attributionOnAir?: 'off' | 'auto' | 'one-click' }): Promise<any> => {
+  setAutoTriggers: async (matchId: string, body: { setBreakSeconds?: number; timeoutSeconds?: number; setBreakEnabled?: boolean; timeoutEnabled?: boolean; finalEnabled?: boolean; midMatchAfterSet?: number | null; midMatchSeconds?: number; attributionOnAir?: 'off' | 'auto' | 'one-click'; substitutionOnAir?: 'off' | 'auto' | 'ask'; substitutionSeconds?: number; serverOnAir?: boolean }): Promise<any> => {
     const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/scene/auto-triggers`, body);
     return res.data.data;
   },

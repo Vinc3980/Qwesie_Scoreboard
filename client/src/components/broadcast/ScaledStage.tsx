@@ -1,10 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { applyTeamCssVars } from '../../utils/broadcastTheme.js';
+import { applyTeamCssVars, applyBrandCssVars } from '../../utils/broadcastTheme.js';
 import { overlayBgStyle, type OverlayBg } from '../../utils/overlay.js';
 
 type Props = {
   children: React.ReactNode;
   match?: any;
+  brand?: any;
   className?: string;
   hideCursor?: boolean;
   /** `?bg=` test background. Transparent by default for OBS/vMix. */
@@ -15,7 +16,7 @@ type Props = {
   stageHeight?: number;
 };
 
-export const ScaledStage: React.FC<Props> = ({ children, match, className = '', hideCursor = true, bg = 'transparent', fit = 'window', stageWidth = 1920, stageHeight = 1080 }) => {
+export const ScaledStage: React.FC<Props> = ({ children, match, brand, className = '', hideCursor = true, bg = 'transparent', fit = 'window', stageWidth = 1920, stageHeight = 1080 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [scale, setScale] = useState(1);
@@ -62,8 +63,9 @@ export const ScaledStage: React.FC<Props> = ({ children, match, className = '', 
   }, [hideCursor, fit]);
 
   useEffect(() => {
-    applyTeamCssVars(rootRef.current, match);
-  }, [match]);
+    applyTeamCssVars(rootRef.current, match, brand);
+    applyBrandCssVars(rootRef.current, brand);
+  }, [match, brand]);
 
   if (fit === 'container') {
     const scaledW = stageWidth * scale;

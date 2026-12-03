@@ -112,8 +112,10 @@ const StackedScorebug: React.FC<{
   scoreFlash?: TeamKey | null;
   banner?: { text: string; color?: string; textColor?: string; kind?: string } | null;
   timerEndsAt?: string | null;
-}> = ({ m, theme, settings, status, scoreFlash, banner, timerEndsAt }) => {
+  brand?: any;
+}> = ({ m, theme, settings, status, scoreFlash, banner, timerEndsAt, brand }) => {
   const stCfg = (theme as any).stacked || {};
+  const prominence = (brand?.teamColorProminence || 'full') as 'none'|'thin'|'chip'|'medium'|'full';
   const compactness = stCfg.compactness || 'standard';
   const cMul = compactness === 'ultra' ? 0.88 : compactness === 'large' ? 1.12 : 1;
   const rowH = clamp(Math.round((Number(stCfg.rowHeight) || 52) * cMul), 36, 64);
@@ -151,17 +153,20 @@ const StackedScorebug: React.FC<{
     const score = Number.isFinite(Number(t.score)) ? Number(t.score) : 0;
     const sets = Number.isFinite(Number(t.sets)) ? Number(t.sets) : 0;
     const colorCfg = side === 'A' ? theme.colors.teamA : theme.colors.teamB;
-    const bg = colorCfg.source === 'custom' ? colorCfg.customBackground : (asText(t.primaryColor) || colorCfg.customBackground);
-    const fg = colorCfg.source === 'custom' ? colorCfg.customText : (asText(t.textColor) || '#fff');
+    const teamColor = colorCfg.source === 'custom' ? colorCfg.customBackground : (asText(t.primaryColor) || colorCfg.customBackground);
+    const teamText = colorCfg.source === 'custom' ? colorCfg.customText : (asText(t.textColor) || '#fff');
     const serving = m.server === side;
-    return { t, name, score, sets, bg, fg, serving };
+    const isFull = prominence === 'full';
+    return { t, name, score, sets, bg: isFull ? teamColor : (brand?.surface || theme.colors.background), fg: isFull ? teamText : (brand?.text || theme.colors.scoreText), accent: teamColor, teamText, serving, isFull };
   };
   const A = teamData('A');
   const B = teamData('B');
   const countdown = useCountdown(timerEndsAt);
   const showServe = theme.content.showServeIndicator;
   const serveStyle = stCfg.serveIndicator || 'dot';
-  const accentBarW = stCfg.teamAccent === 'bar' ? Math.max(4, Math.round(rowH * 0.1)) : 0;
+  const accentBarW = prominence === 'full'
+    ? (stCfg.teamAccent === 'bar' ? Math.max(4, Math.round(rowH * 0.1)) : 0)
+    : prominence === 'none' ? 0 : prominence === 'thin' ? 4 : prominence === 'chip' ? 8 : 14;
   const logoShapeR = stCfg.logoShape === 'circle' ? 999 : stCfg.logoShape === 'square' ? 2 : 8;
   const setsBoxW = Math.max(44, Math.round(rowH * 0.95)); // fixed for 1-2 digits
   const pointsBoxW = Math.max(56, Math.round(rowH * 1.18)); // fixed for 3 digits
@@ -243,18 +248,22 @@ const StackedScorebug: React.FC<{
     const nameSize = side === 'A' ? nameFontA : nameFontB;
     const rowFlash = scoreFlash === side && theme.animation.pointFlash;
     const flashBg = rowFlash ? (side === 'A' ? theme.colors.pointFlashA : theme.colors.pointFlashB) : theme.colors.scoreBackground;
-    const rowBg = stCfg.teamAccent === 'tint' ? `linear-gradient(${mirror ? '270deg' : '90deg'}, ${td.bg}22, ${theme.colors.background} 35%)` : theme.colors.background;
+    const rowBg = (stCfg.teamAccent === 'tint' || (!td.isFull && prominence !== 'none')) ? `linear-gradient(${mirror ? '270deg' : '90deg'}, ${td.accent}18, ${theme.colors.background} 35%)` : theme.colors.background;
+    const showServingPlayer = !!(theme.content as any).showServingPlayer;
+    const serverP = td.serving ? ((td.t.onCourt || td.t.lineup || []).find((p: any) => p?.isServer) || null) : null;
+    const serverLabel = serverP ? `SERVE: #${serverP.jerseyNumber ?? '-'} ${String(serverP.name || '').toUpperCase()}`.trim() : '';
     return (
       <div style={{ display: 'flex', alignItems: 'stretch', height: rowH, background: rowBg, borderBottom: side === 'A' ? `1px solid ${theme.shape.borderColor}` : undefined, overflow: 'hidden' }}>
-        {!mirror && accentBarW ? <div style={{ width: accentBarW, flex: `0 0 ${accentBarW}px`, background: td.bg }} /> : null}
-        <div style={{ width: 16, flex: '0 0 16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderServe(td.serving, td.fg)}</div>
+        {!mirror && accentBarW ? <div style={{ width: accentBarW, flex: `0 0 ${accentBarW}px`, background: td.accent }} /> : null}
+        <div style={{ width: 16, flex: '0 0 16px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{renderServe(td.serving, td.isFull ? td.fg : td.accent)}</div>
         {theme.content.showLogos ? (
           <div style={{ width: logoSize, flex: `0 0 ${logoSize}px`, display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: 6, borderRadius: logoShapeR, overflow: 'hidden' }}>
             <TeamLogo src={asText(td.t.logoUrl)} name={asText(td.t.name) || td.name} shortName={asText(td.t.shortName) || td.name} color="rgba(255,255,255,0.14)" textColor={td.fg} size={logoSize} />
           </div>
         ) : null}
-        <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', paddingRight: 8, justifyContent: stCfg.textAlign === 'center' ? 'center' : 'flex-start' }}>
+        <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: stCfg.textAlign === 'center' ? 'center' : 'flex-start', justifyContent: 'center', paddingRight: 8 }}>
           <div title={asText(td.t.name) || td.name} style={{ fontSize: nameSize, fontWeight: theme.typography.weight, lineHeight: 1, letterSpacing: `${theme.typography.letterSpacing}em`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, maxWidth: '100%', color: theme.colors.scoreText, textTransform: theme.typography.case === 'upper' ? 'uppercase' : undefined, fontFamily: theme.typography.fontFamily }}>{td.name}</div>
+          {showServingPlayer && serverLabel ? <div style={{ fontSize: Math.max(10, Math.round(nameSize * 0.48)), lineHeight: 1.1, color: theme.colors.setsText, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%', letterSpacing: '0.04em' }}>{serverLabel}</div> : null}
         </div>
         {renderPrev(side)}
         <div style={{ width: setsBoxW, flex: `0 0 ${setsBoxW}px`, display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.colors.setsBackground, color: theme.colors.setsText, borderLeft: `1px solid ${theme.shape.borderColor}` }}>
@@ -263,7 +272,7 @@ const StackedScorebug: React.FC<{
         <div style={{ width: pointsBoxW, flex: `0 0 ${pointsBoxW}px`, display: 'flex', alignItems: 'center', justifyContent: 'center', background: flashBg, color: theme.colors.scoreText, borderLeft: `1px solid ${theme.shape.borderColor}`, transition: 'background-color 220ms ease' }}>
           <ScoreFlip value={td.score} mode={theme.animation.scoreChange} ease={ease} duration={Math.min(0.35, animDur * 0.7)} style={{ fontSize: String(td.score).length >= 3 ? Math.max(20, Math.round(rowH * 0.58)) : Math.max(22, Math.round(rowH * 0.66)), fontWeight: theme.typography.weight, lineHeight: 1, minWidth: pointsBoxW - 10, textAlign: 'center', fontFamily: theme.typography.fontFamily }} />
         </div>
-        {mirror && accentBarW ? <div style={{ width: accentBarW, flex: `0 0 ${accentBarW}px`, background: td.bg }} /> : null}
+        {mirror && accentBarW ? <div style={{ width: accentBarW, flex: `0 0 ${accentBarW}px`, background: td.accent }} /> : null}
       </div>
     );
   };
@@ -407,7 +416,8 @@ const ScorebugOverlayInner: React.FC<{
   banner?: { text: string; color?: string; textColor?: string; kind?: string } | null;
   timerEndsAt?: string | null;
   forceShow?: boolean;
-}> = ({ match: m, settings, status, scoreFlash, banner, timerEndsAt, forceShow }) => {
+  brand?: any;
+}> = ({ match: m, settings, status, scoreFlash, banner, timerEndsAt, forceShow, brand }) => {
   if (!m) return null;
   const theme = useMemo(() => resolveTheme(settings), [settings]);
   const st = String(status || m.status || '').toUpperCase();
@@ -417,7 +427,7 @@ const ScorebugOverlayInner: React.FC<{
   const shouldShow = forceShow ? settings.visible : (settings.visible && !isTerminal && (!isPreMatch || !!showPreMatch));
   if (!shouldShow) return null;
   if (theme.layout.variant === 'stacked') {
-    return <StackedScorebug m={m} theme={theme} settings={settings} status={status} scoreFlash={scoreFlash} banner={banner} timerEndsAt={timerEndsAt} />;
+    return <StackedScorebug m={m} theme={theme} settings={settings} status={status} scoreFlash={scoreFlash} banner={banner} timerEndsAt={timerEndsAt} brand={brand} />;
   }
   if (theme.layout.variant === 'mini') return <MiniVariant m={m} theme={theme} settings={settings} scoreFlash={scoreFlash ?? null} banner={banner} />;
   if (theme.layout.variant === 'pill') return <PillVariant m={m} theme={theme} settings={settings} banner={banner} />;
@@ -527,12 +537,19 @@ const ScorebugOverlayInner: React.FC<{
   const entered = inOut === 'fade' ? { opacity: 1 } : inOut === 'scale' ? { opacity: 1, scale: 1 } : { opacity: 1, y: 0 };
   const exitAnim = inOut === 'fade' ? { opacity: 0 } : inOut === 'scale' ? { opacity: 0, scale: 0.98 } : { opacity: 0, y: (anchor.includes('bottom') ? 14 : -14) * 0.6 };
 
+  const prominence = (brand?.teamColorProminence || 'full') as 'none'|'thin'|'chip'|'medium'|'full';
+  const teamAccentColor = (side: TeamKey) => {
+    const cfg = side === 'A' ? theme.colors.teamA : theme.colors.teamB;
+    return cfg.source === 'custom' ? cfg.customBackground : (side === 'A' ? (asText(m.teams?.A?.primaryColor) || 'var(--team-a)') : (asText(m.teams?.B?.primaryColor) || 'var(--team-b)'));
+  };
   const teamBg = (side: TeamKey) => {
+    if (prominence !== 'full') return brand?.surface || theme.colors.background;
     const cfg = side === 'A' ? theme.colors.teamA : theme.colors.teamB;
     if (cfg.source === 'custom') return cfg.customBackground;
     return side === 'A' ? 'var(--team-a)' : 'var(--team-b)';
   };
   const teamText = (side: TeamKey) => {
+    if (prominence !== 'full') return brand?.text || theme.colors.scoreText;
     const cfg = side === 'A' ? theme.colors.teamA : theme.colors.teamB;
     if (cfg.source === 'custom') return cfg.customText;
     return side === 'A' ? 'var(--team-a-text)' : 'var(--team-b-text)';
@@ -550,9 +567,11 @@ const ScorebugOverlayInner: React.FC<{
     const flash = scoreFlash === side && theme.animation.pointFlash;
     const flashBg = flash ? (side === 'A' ? theme.colors.pointFlashA : theme.colors.pointFlashB) : theme.colors.scoreBackground;
     const fg = teamText(side);
+    const accentW = prominence === 'full' ? 0 : prominence === 'none' ? 0 : prominence === 'thin' ? 4 : prominence === 'chip' ? 8 : 14;
     return (
       <div style={{ display: 'flex', alignItems: 'stretch', height: rowHeight, minWidth: 0 }}>
-        <div style={{ width: teamBlockW, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, background: teamBg(side), color: fg, padding: '0 12px 0 10px', overflow: 'hidden', clipPath: shape.preset === 'slanted' ? teamClip : undefined, borderRadius: shape.preset !== 'slanted' ? radius : undefined }}>
+        <div style={{ width: teamBlockW, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, background: teamBg(side), color: fg, padding: prominence === 'full' ? '0 12px 0 10px' : `0 12px 0 ${10 + accentW}px`, overflow: 'hidden', clipPath: shape.preset === 'slanted' ? teamClip : undefined, borderRadius: shape.preset !== 'slanted' ? radius : undefined, position: 'relative' }}>
+          {accentW > 0 ? <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: accentW, background: teamAccentColor(side) }} /> : null}
           <div style={{ width: 20, flex: '0 0 20px', display: 'flex', justifyContent: 'center' }}>
             {showServe ? <motion.div animate={{ opacity: serving ? 1 : 0 }} style={{ width: 0, height: 0, borderTop: '8px solid transparent', borderBottom: '8px solid transparent', borderLeft: `12px solid ${theme.colors.servingIndicator === 'currentColor' ? fg : theme.colors.servingIndicator}` }} /> : null}
           </div>
@@ -561,7 +580,10 @@ const ScorebugOverlayInner: React.FC<{
               <TeamLogo src={asText(t.logoUrl)} name={asText(t.name) || nm} shortName={asText(t.shortName) || nm} color="rgba(255,255,255,0.18)" textColor={fg} size={logoSize} />
             </div>
           ) : null}
-          <div title={asText(t.name) || nm} style={{ fontSize: fz, fontWeight: theme.typography.weight, lineHeight: 1, letterSpacing: `${theme.typography.letterSpacing}em`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '1 1 auto', textTransform: theme.typography.case === 'upper' ? 'uppercase' : undefined, fontFamily: theme.typography.fontFamily }}>{nm}</div>
+          <div style={{ minWidth: 0, flex: '1 1 auto', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div title={asText(t.name) || nm} style={{ fontSize: fz, fontWeight: theme.typography.weight, lineHeight: 1, letterSpacing: `${theme.typography.letterSpacing}em`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, maxWidth: '100%', textTransform: theme.typography.case === 'upper' ? 'uppercase' : undefined, fontFamily: theme.typography.fontFamily }}>{nm}</div>
+            {!!(theme.content as any).showServingPlayer && serving ? (() => { const sp = (t.onCourt || t.lineup || []).find((p: any) => p?.isServer); return sp ? <div style={{ fontSize: Math.max(10, Math.round(fz * 0.45)), lineHeight: 1.1, opacity: 0.9, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>SERVE: #{sp.jerseyNumber ?? '-'} {String(sp.name || '').toUpperCase()}</div> : null; })() : null}
+          </div>
           {effShowPips ? <div style={{ marginLeft: 'auto', flex: '0 0 auto' }}><TimeoutPips total={pipsTotal || 2} used={pipsUsed} color={fg} size={11} /></div> : null}
         </div>
         <div style={{ width: setsBoxW, flex: '0 0 auto', display: 'flex', alignItems: 'center', justifyContent: 'center', background: theme.colors.setsBackground, color: theme.colors.setsText, borderLeft: `1px solid ${theme.shape.borderColor}` }}>

@@ -1,0 +1,23 @@
+title = "qwesie-tv gitleaks config"
+
+[extend]
+# use default gitleaks rules
+
+[allowlist]
+description = "Allow known test/placeholder secrets and generated artifacts"
+paths = [
+  '''package-lock\.json''',
+  '''docs/.*''',
+  '''.*\.md$''',
+  '''.*\.snap$''',
+  '''.*\.png$''',
+  '''.*\.zip$''',
+  '''client/tests/.*snapshots/.*''',
+]
+regexes = [
+  '''ci-test-secret-change-me-32chars-minimum''',
+  '''postgresql://postgres:postgres@localhost''',
+  '''your-super-secret.*''',
+  '''change-me''',
+  '''JWT_SECRET=your-super-secret''',
+]

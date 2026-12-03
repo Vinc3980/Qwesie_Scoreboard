@@ -128,13 +128,17 @@ npm --workspace=server exec prisma migrate deploy
 ## Useful commands
 
 ```bash
-npm run dev          # server + client
-npm run build        # shared + server + client
-npm run typecheck    # all workspaces
-npm run test         # server tests
-npm run test:e2e     # client Playwright tests
-npm run verify       # build + server tests + e2e
+npm run dev              # server + client
+npm run build            # shared + server + client
+npm run typecheck        # shared + server + client
+npm run test             # server tests + client unit tests
+npm run test:coverage    # server coverage (critical modules) + client tests
+npm run test:e2e         # client Playwright tests
+npm run test:e2e:smoke   # Playwright smoke suite (@smoke, headless)
+npm run verify           # typecheck + lint(if present) + tests + build
 ```
+
+Run `npm run verify` from a clean clone before pushing. It is the single command CI expectations are based on.
 
 ## Documentation
 
@@ -144,12 +148,53 @@ npm run verify       # build + server tests + e2e
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 - [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)
 
+## Competitions, divisions, and enrollments
+
+Competitions support first-class divisions and team enrollments:
+
+- **Divisions** are managed on the Competition screen (add/rename/delete with safeguards). Each division belongs to one competition.
+- **Team enrollments** link teams to a competition and optional division (`CompetitionTeam`). Enroll teams from the Competition screen or from a Team's Competitions section.
+- **Match setup** uses Competition and Division selects (no free text). Team pickers show teams enrolled in the selected division; picking two teams in the same division auto-fills competition/division.
+- **Standings/Leaderboards** include all enrolled teams, even with 0 matches played. Leaderboard defaults to the first division and offers All.
+- **Fixtures generator** can generate fixtures from enrolled division teams.
+
+Migration (Neon-safe, use deploy):
+
+```bash
+npm --workspace=server exec prisma migrate deploy
+```
+
+The divisions/enrollments migration backfills divisions from existing `Match.division` values, creates team enrollments from match teams, and links matches to `divisionId` while keeping the legacy `division` string readable.
+
 ## Repository notes
 
-- `.env` files are ignored; commit only `.env.example` files.
+- `.env`, `.env.*`, and `.local/` are ignored; commit only `.env.example` files. Verify with `git ls-files .env .env.* .local` (should return nothing).
 - `uploads/`, backups, local DB data, `node_modules/`, and build output are ignored.
 - The repo uses Conventional Commits.
 
+## Secret hygiene
+
+- CI runs **gitleaks** on every push/PR (`.gitleaks.toml`). CI fails on leaked secrets.
+- Install pre-commit hook locally:
+
+  ```bash
+  git config core.hooksPath .githooks
+  # requires gitleaks installed: https://github.com/gitleaks/gitleaks
+  ```
+
+- **Clean copy for sharing**: use `git archive` (not a folder zip), which exports tracked files only:
+
+  ```bash
+  git archive --format=zip --output ../qwesie-clean.zip HEAD
+  ```
+
+- **If a folder zip was ever shared**, rotate credentials immediately: `JWT_SECRET`, database credentials/URLs (`DATABASE_URL`, `DIRECT_URL`, `DATABASE_URL_UNPOOLED`), any S3/storage keys, SMTP/OAuth/provider API keys, admin passwords, and any tokens in `.env`/`.local` files. Revoke and regenerate Neon/API keys from their provider dashboards.
+
 ## CI
 
-CI runs on GitHub Actions (Node LTS, PostgreSQL service, install, Prisma generate/migrate, typecheck, build, server tests). Add the workflow badge here after the first push.
+GitHub Actions (`.github/workflows/ci.yml`) runs on push/PR:
+- **Secret scan**: gitleaks.
+- **Build/test**: PostgreSQL service, `npm ci`, Prisma generate + migrate deploy, typecheck (shared/server/client), build, client unit tests, server tests (DB-backed), coverage thresholds for critical modules.
+- **Smoke E2E**: Playwright smoke suite (`@smoke`) headless against Chromium.
+
+CI fails on type errors, failing tests, or leaked secrets.

@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Edit3, Palette, Plus, Search, Trash2, FileText } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { teamsApi } from '../services/api.js';
+import { Link, useNavigate } from 'react-router-dom';
+import { teamsApi, competitionsApi } from '../services/api.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
@@ -39,10 +39,11 @@ const emptyForm = () => ({
   coachPhoto: null as ImageValue | null,
   teamPhoto: null as ImageValue | null,
   primaryColor: '#0ea5e9', secondaryColor: '#0369a1', textColor: '#ffffff',
+  competitionId: '', divisionId: '',
 });
 
 export const TeamsPage: React.FC = () => {
-  const notify = useNotification(); const qc = useQueryClient();
+  const notify = useNotification(); const qc = useQueryClient(); const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<any | null>(null);
   const [form, setForm] = useState<any>(emptyForm());
@@ -51,6 +52,12 @@ export const TeamsPage: React.FC = () => {
 
   const teamsQ = useQuery({ queryKey: ['teams'], queryFn: teamsApi.list });
   const teams = (teamsQ.data || []).filter((t: any) => `${t.name} ${t.shortName || ''} ${t.code || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const compsQ = useQuery({ queryKey: ['competitions'], queryFn: competitionsApi.list });
+  const regDivisionsQ = useQuery({ queryKey: ['competition-divisions', form.competitionId], queryFn: () => competitionsApi.divisions(form.competitionId), enabled: !!form.competitionId });
+  const regDivisions = (regDivisionsQ.data || []).map((d: any) => typeof d === 'string' ? { id: d, name: d } : d);
+  const enrollmentsQ = useQuery({ queryKey: ['team-enrollments', editing?.id], queryFn: () => teamsApi.listEnrollments(editing.id), enabled: !!editing?.id });
+  const [enrollCompId, setEnrollCompId] = useState('');
+  const [enrollDivId, setEnrollDivId] = useState('');
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -61,6 +68,7 @@ export const TeamsPage: React.FC = () => {
         coachPhotoKey: form.coachPhoto?.key || null, coachPhotoThumbKey: form.coachPhoto?.thumbKey || null,
         teamPhotoKey: form.teamPhoto?.key || null, teamPhotoThumbKey: form.teamPhoto?.thumbKey || null,
         primaryColor: form.primaryColor, secondaryColor: form.secondaryColor, textColor: form.textColor,
+        ...( !editing?.id && form.competitionId ? { competitionId: form.competitionId, divisionId: form.divisionId || null } : {} ),
       };
       return editing?.id ? teamsApi.update(editing.id, payload) : teamsApi.create(payload);
     },
@@ -68,6 +76,11 @@ export const TeamsPage: React.FC = () => {
     onError: (e: Error) => notify.error(e.message),
   });
   const delMut = useMutation({ mutationFn: (id: string) => teamsApi.remove(id), onSuccess: () => { qc.invalidateQueries({ queryKey: ['teams'] }); notify.success('Team deleted'); }, onError: (e: Error) => notify.error(e.message) });
+  const enrollDivisionsQ = useQuery({ queryKey: ['competition-divisions', enrollCompId], queryFn: () => competitionsApi.divisions(enrollCompId), enabled: !!enrollCompId });
+  const enrollDivisions = (enrollDivisionsQ.data||[]).map((d:any)=> typeof d==='string'?{id:d,name:d}:d);
+  const enrollMut = useMutation({ mutationFn: () => teamsApi.enroll(editing.id, { competitionId: enrollCompId, divisionId: enrollDivId || null }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['team-enrollments', editing?.id] }); notify.success('Team enrolled'); }, onError: (e:any)=>notify.error(e.message) });
+  const updEnrollMut = useMutation({ mutationFn: ({ entryId, body }: any) => teamsApi.updateEnrollment(editing.id, entryId, body), onSuccess: () => qc.invalidateQueries({ queryKey: ['team-enrollments', editing?.id] }), onError: (e:any)=>notify.error(e.message) });
+  const remEnrollMut = useMutation({ mutationFn: (entryId: string) => teamsApi.removeEnrollment(editing.id, entryId), onSuccess: () => qc.invalidateQueries({ queryKey: ['team-enrollments', editing?.id] }), onError: (e:any)=>notify.error(e.message) });
 
   const openEdit = (t: any) => {
     setEditing(t);
@@ -88,9 +101,9 @@ export const TeamsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="Registry" title="Teams" description="Manage team profiles, branding, coaches, and rosters used across competitions and matches." actions={<div className="flex gap-2"><Link to="/matches/blank/team-sheet?blank=1"><Button variant="outline"><FileText className="w-4 h-4" />Blank team sheet</Button></Link><Button variant="primary" onClick={() => { setEditing({}); setForm(emptyForm()); }}><Plus className="w-4 h-4" />Register Team</Button></div>} />
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <Card className="xl:col-span-2">
+      <PageHeader eyebrow="Registry" title="Teams" description="Manage team profiles, branding, coaches, and rosters used across competitions and matches." actions={<div className="flex gap-2"><Link to="/matches/blank/team-sheet?blank=1"><Button variant="outline"><FileText className="w-4 h-4" />Blank team sheet</Button></Link><Button variant="primary" onClick={() => navigate('/teams/new')}><Plus className="w-4 h-4" />Register Team</Button></div>} />
+      <div className="grid grid-cols-1 gap-6">
+        <Card>
           <CardHeader>
             <CardTitle>Team Directory</CardTitle>
             <div className="relative w-full md:w-72"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" /><Input className="pl-9" placeholder="Search teams" value={q} onChange={e => setQ(e.target.value)} /></div>
@@ -109,7 +122,7 @@ export const TeamsPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <Button variant="secondary" size="sm" onClick={() => openEdit(t)}><Edit3 className="w-4 h-4" />Edit</Button>
+                  <Button variant="secondary" size="sm" onClick={() => navigate(`/teams/${t.id}/edit`)}><Edit3 className="w-4 h-4" />Edit</Button>
                   <Button variant="danger" size="sm" onClick={() => { if (confirm('Delete team?')) delMut.mutate(t.id); }}><Trash2 className="w-4 h-4" /></Button>
                 </div>
               </div>
@@ -117,44 +130,6 @@ export const TeamsPage: React.FC = () => {
           </div>
         </Card>
 
-        <Card>
-          <CardHeader><CardTitle>{editing?.id ? 'Edit Team' : 'Create Team'}</CardTitle></CardHeader>
-          {!editing && <div className="text-sm text-fg-subtle">Select a team to edit or click Register Team.</div>}
-          {editing && (
-            <div className="space-y-3">
-              <div><Label>Team name</Label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
-              <div className="grid grid-cols-2 gap-2"><div><Label>Short name</Label><Input value={form.shortName} onChange={e => setForm({ ...form, shortName: e.target.value.toUpperCase().slice(0, 4) })} /></div><div><Label>Code</Label><Input value={form.code} onChange={e => setForm({ ...form, code: e.target.value })} /></div></div>
-              <div className="grid grid-cols-2 gap-2"><div><Label>City</Label><Input value={form.city || ''} onChange={e => setForm({ ...form, city: e.target.value })} /></div><div><Label>Country</Label><Input value={form.country || ''} onChange={e => setForm({ ...form, country: e.target.value })} /></div></div>
-              <ImageUpload label="Team logo" scope="team-logo" aspect={1} previewShape="square" value={form.logo} onChange={logo => setForm({ ...form, logo })} />
-              <div className="grid grid-cols-1 gap-2">
-                <div><Label>Coach name</Label><Input value={form.coachName || ''} onChange={e => setForm({ ...form, coachName: e.target.value })} /></div>
-                <div><Label>Assistant coach</Label><Input value={form.assistantCoachName || ''} onChange={e => setForm({ ...form, assistantCoachName: e.target.value })} /></div>
-                <div><Label>Manager</Label><Input value={form.managerName || ''} onChange={e => setForm({ ...form, managerName: e.target.value })} /></div>
-              </div>
-              <ImageUpload label="Coach photo" scope="team-coach" aspect={1} previewShape="square" value={form.coachPhoto} onChange={coachPhoto => setForm({ ...form, coachPhoto })} />
-              <ImageUpload label="Team photo" scope="team-photo" aspect={16 / 9} previewShape="landscape" value={form.teamPhoto} onChange={teamPhoto => setForm({ ...form, teamPhoto })} />
-              <div className="grid grid-cols-3 gap-2">
-                <div><Label>Primary</Label><Input type="color" value={form.primaryColor || '#0ea5e9'} onChange={e => setForm({ ...form, primaryColor: e.target.value })} /></div>
-                <div><Label>Secondary</Label><Input type="color" value={form.secondaryColor || '#0369a1'} onChange={e => setForm({ ...form, secondaryColor: e.target.value })} /></div>
-                <div><Label>Text</Label><Input type="color" value={form.textColor || '#ffffff'} onChange={e => setForm({ ...form, textColor: e.target.value })} /></div>
-              </div>
-              <div><Label><Palette className="inline w-3.5 h-3.5 mr-1" />Live scorebug preview</Label><ScorebugPreview team={{ ...form, logoUrl: form.logo?.url, logoThumbUrl: form.logo?.thumbUrl }} /></div>
-              <div className="flex gap-2 pt-2"><Button variant="primary" onClick={() => saveMut.mutate()} isLoading={saveMut.isPending}>Save team</Button><Button variant="outline" onClick={() => setEditing(null)}>Cancel</Button></div>
-
-              {editing.id && (
-                <>
-                  <div className="pt-3 border-t border-border space-y-2">
-                    <Label>Bulk paste players (per line: "7, K. Mensah, OH")</Label>
-                    <Textarea value={bulkText} onChange={e => setBulkText(e.target.value)} className="h-28 text-xs font-mono" />
-                    <div className="flex gap-2 flex-wrap"><Button variant="outline" size="sm" onClick={() => runBulk(true)}>Dry-run preview</Button><Button variant="secondary" size="sm" onClick={() => runBulk(false)}>Import players</Button></div>
-                    {bulkPreview && <div className="text-xs text-fg-subtle">Parsed: {bulkPreview.validCount} valid, {bulkPreview.errorCount} errors{Array.isArray(bulkPreview.rows) && bulkPreview.rows.some((r: any) => !r.valid) ? ` — ${bulkPreview.rows.filter((r: any) => !r.valid).slice(0, 3).map((r: any) => r.raw + ': ' + r.errors.join(';')).join(' | ')}` : ''}</div>}
-                  </div>
-                  <BulkPhotoUpload teamId={editing.id} teamColor={form.primaryColor} teamTextColor={form.textColor} />
-                </>
-              )}
-            </div>
-          )}
-        </Card>
       </div>
     </div>
   );

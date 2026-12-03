@@ -45,6 +45,12 @@ export interface SetLineup {
   slots: PlayerOnCourt[];
 }
 
+export interface OnCourtPlayer extends PlayerOnCourt {
+  pos: number; // 1..6
+  playerId?: string | null;
+  isServer?: boolean;
+}
+
 export interface TeamMatchState {
   id?: string;
   name: string;
@@ -65,13 +71,20 @@ export interface TeamMatchState {
   timeoutsPerSet: number;
   substitutionsUsed?: number;
   substitutionsPerSet?: number;
+  subsUsed?: number;
+  subsLimit?: number;
   stats: VolleyballStats;
-  lineup: PlayerOnCourt[]; // on-court in rotation order (1..6)
+  /** Live on-court players for the current set, in rotation order P1..P6. */
+  onCourt: OnCourtPlayer[];
+  /** Back-compat alias for onCourt. */
+  lineup: PlayerOnCourt[];
   /** All recorded starting six lineups, one entry per set. */
   setLineups?: SetLineup[];
   bench: PlayerOnCourt[];
   rotationOrder: Array<string | number | null>; // 1..6
   serverPosition: number | null; // 1..6
+  servingPos?: number | null;
+  servingPlayerId?: string | null;
 }
 
 export interface SetHistoryItem {
@@ -80,6 +93,13 @@ export interface SetHistoryItem {
   scoreB: number;
   winner: TeamId | null;
   pendingEnd?: boolean;
+}
+
+export interface MatchAutoStartState {
+  nextSetNumber: number | null;
+  startsAt: string | null;
+  held: boolean;
+  enabled: boolean;
 }
 
 export interface MatchFlags {
@@ -104,6 +124,14 @@ export interface MatchEventData {
   clientEventId?: string | null;
 }
 
+export interface MatchAlert {
+  type: 'LIBERO_FRONT_ROW' | 'LIBERO_SERVE';
+  team: TeamId;
+  message: string;
+  playerId?: string | null;
+  pos?: number | null;
+}
+
 export interface MatchState {
   id: string;
   status: MatchStatus;
@@ -124,6 +152,7 @@ export interface MatchState {
   competitionName?: string | null;
   competitionLogoUrl?: string | null;
   division: string;
+  divisionId?: string | null;
   round?: string | null;
   court: string;
   venueType?: string | null;
@@ -140,6 +169,8 @@ export interface MatchState {
   server_time: string;
   events: MatchEventData[];
   flags: MatchFlags;
+  alerts?: MatchAlert[];
+  autoStart?: MatchAutoStartState | null;
   revision: number;
   lastEvent: MatchEventData | null;
   /** Server-side timing metadata (optional; used by perf measurements). */
@@ -153,7 +184,23 @@ export interface MatchState {
     rallyScoring: boolean;
     timeoutsPerSet: number;
     substitutionsPerSet: number;
+    /** 'lenient' (default): any bench player may enter. 'fivb': starter may return only to own position; substitute only for player he replaced. */
+    substitutionPairing?: 'lenient' | 'fivb';
+    /** When false (default), warn if libero would rotate into P1 or serve. */
+    liberoMayServe?: boolean;
     confirmSetEnd: boolean;
+    setTransitionMode?: SetTransitionMode;
+    breakDurationSeconds?: number;
+    autoStartNextSet?: boolean;
+    setEndUndoWindowSeconds?: number;
+    /** When true, all configured sets are played even if the match winner is already decided by sets. */
+    playAllSets?: boolean;
+    /** Total sets scheduled in play-all mode (defaults to 3). */
+    setsToPlay?: number;
+    /** Per-set target points/min diff. Index 0 = set 1. Falls back to regular/final rules when omitted. */
+    setPoints?: Array<{ points: number; minDiff: number }>;
+    /** Tie-break when playAllSets ends with equal sets won. */
+    tiebreakByTotalPoints?: boolean;
   };
 }
 
@@ -213,7 +260,9 @@ export function applyMatchStatePatch(state: MatchState, patch: MatchStatePatch):
   };
 }
 
-export type RulesetPreset = 'FIVB_BO5' | 'BO3' | 'CUSTOM';
+export type SetPointRule = { points: number; minDiff: number };
+export type RulesetPreset = 'FIVB_BO5' | 'BO3' | 'PLAY_ALL_3' | 'CUSTOM';
+export type SetTransitionMode = 'CONFIRM_THEN_AUTO' | 'FULL_AUTO' | 'MANUAL';
 export type VenueType = 'INDOOR' | 'BEACH' | 'OUTDOOR' | string;
 
 export interface MatchSetupInput {
@@ -225,6 +274,7 @@ export interface MatchSetupInput {
   team_b?: string; // legacy compatibility
   tournament?: string; // legacy/display fallback
   division?: string;
+  divisionId?: string;
   court?: string;
   venueType?: VenueType;
   match_no?: string;
@@ -238,7 +288,17 @@ export interface MatchSetupInput {
   minPointDifference?: number; // win-by
   timeoutsPerSet?: number;
   substitutionsPerSet?: number;
+  substitutionPairing?: 'lenient' | 'fivb';
+  liberoMayServe?: boolean;
   confirmSetEnd?: boolean;
+  setTransitionMode?: SetTransitionMode;
+  breakDurationSeconds?: number;
+  autoStartNextSet?: boolean;
+  setEndUndoWindowSeconds?: number;
+  playAllSets?: boolean;
+  setsToPlay?: number;
+  setPoints?: SetPointRule[];
+  tiebreakByTotalPoints?: boolean;
   referee1?: string;
   referee2?: string;
 }
@@ -321,6 +381,22 @@ export interface OutputSceneState {
     version: number;
     isBuiltIn?: boolean;
     config: any;
+  } | null;
+  /** Resolved competition brand (match override > theme override > competition brand kit > global default > legacy defaults). */
+  brand?: {
+    primary: string;
+    secondary: string;
+    accent: string;
+    background: string;
+    surface: string;
+    text: string;
+    muted: string;
+    gradient?: string | null;
+    logoLightUrl?: string | null;
+    logoDarkUrl?: string | null;
+    fontFamily?: string;
+    teamColorProminence: 'none' | 'thin' | 'chip' | 'medium' | 'full';
+    source: 'match' | 'theme' | 'competition' | 'global' | 'default';
   } | null;
   lock: boolean;
   timerEndsAt: string | null;

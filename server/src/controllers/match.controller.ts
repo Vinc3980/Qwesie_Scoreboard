@@ -117,6 +117,38 @@ export class MatchController {
     }
   }
 
+  static async liberoReplacement(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.recordLiberoReplacement(matchId, req.body, { clientEventId: req.body?.clientEventId, actorUserId: req.user?.id });
+      sendState(res, state, 'Libero replacement recorded', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async setServer(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.setServer(matchId, req.body, { clientEventId: req.body?.clientEventId, actorUserId: req.user?.id });
+      sendState(res, state, 'Serving team updated', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async rotateTeam(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.rotateTeam(matchId, req.body, { clientEventId: req.body?.clientEventId, actorUserId: req.user?.id });
+      sendState(res, state, 'Rotation updated', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async swapPositions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.swapPositions(matchId, req.body, { clientEventId: req.body?.clientEventId, actorUserId: req.user?.id });
+      sendState(res, state, 'Positions swapped', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
   static async undo(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const matchId = req.params.id || await MatchService.getCurrentMatch();
@@ -307,5 +339,47 @@ export class MatchController {
     } catch (error) {
       next(error);
     }
+  }
+
+  static async holdNextSetAutoStart(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.holdNextSetAutoStart(matchId);
+      sendState(res, state, 'Next set auto-start held', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async resumeNextSetAutoStart(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.resumeNextSetAutoStart(matchId);
+      sendState(res, state, 'Next set auto-start resumed', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async startNextSetNow(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.startNextSetNow(matchId);
+      sendState(res, state, 'Next set started', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async reopenSet(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const setNumber = Number(req.params.setNumber);
+      const state = await MatchService.reopenSet(matchId, setNumber, { ...(req.body || {}), actorUserId: req.user?.id, actorRole: (req.user as any)?.role });
+      sendState(res, state, `Set ${setNumber} reopened`, buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async correctSetScore(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const setNumber = Number(req.params.setNumber);
+      const state = await MatchService.correctSetScore(matchId, setNumber, { ...(req.body || {}), actorUserId: req.user?.id, actorRole: (req.user as any)?.role });
+      sendState(res, state, `Set ${setNumber} corrected`, buildAck(state, req.body));
+    } catch (error) { next(error); }
   }
 }

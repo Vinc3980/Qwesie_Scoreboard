@@ -107,7 +107,7 @@ describe('Attribution', () => {
     expect((MatchService as any).reverseEvent).toHaveBeenCalled();
   });
 
-  it('late attribution is allowed on point events (attribution window can expire, event stays attributable)', async () => {
+  it('late attribution is allowed on point events (no attribution timer; event stays attributable)', async () => {
     const ev = { id: 'e1', matchId: 'm1', type: 'POINT_AWARDED', teamSide: 'HOME', isReversal: false, sequenceNumber: 5, payload: { playerId: null } };
     const tx: any = {
       matchEvent: {

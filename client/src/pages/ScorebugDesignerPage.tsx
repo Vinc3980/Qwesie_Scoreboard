@@ -441,7 +441,7 @@ export const ScorebugDesignerPage: React.FC = () => {
           </Section>
 
           <Section title="Content" open={!!open.Content} onToggle={() => setOpen(o => ({ ...o, Content: !o.Content }))}>
-            {([['showLogos','Logos'],['showTournament','Tournament label'],['showSetHistory','Set history'],['showTimeoutPips','Timeout pips'],['showServeIndicator','Serve indicator']] as const).map(([k,label]) => (
+            {([['showLogos','Logos'],['showTournament','Tournament label'],['showSetHistory','Set history'],['showTimeoutPips','Timeout pips'],['showServeIndicator','Serve indicator'],['showServingPlayer','Serving player name']] as const).map(([k,label]) => (
               <label key={k} className="flex items-center gap-2 text-sm text-fg"><input type="checkbox" checked={(draft.content as any)[k]} onChange={e => updateDraft(['content',k], e.target.checked)} /> {label}</label>
             ))}
             <div><Label>Name display</Label><Select value={draft.content.nameDisplay} onChange={e => updateDraft(['content','nameDisplay'], e.target.value)}><option value="auto">Auto</option><option value="short">Short names</option><option value="full">Full names</option></Select></div>

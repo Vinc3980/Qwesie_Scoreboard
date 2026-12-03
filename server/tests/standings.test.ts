@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStandings, normalizePointsRule } from '../src/services/standings.service.js';
+import { computeStandings, computeStandingsWithSeededRows, normalizePointsRule } from '../src/services/standings.service.js';
 
 function m(id: string, home: string, away: string, sh: number, sa: number, sets: Array<[number,number]>, opts: any = {}) {
   return {
@@ -51,5 +51,39 @@ describe('standings', () => {
     expect(rows.find(r=>r.teamName==='A')!.matchPoints).toBe(3);
     expect(rows.find(r=>r.teamName==='B')!.matchPoints).toBe(0);
     expect(rows.find(r=>r.teamName==='A')!.setsFor).toBe(3);
+  });
+
+  it('supports scoreline-based presets for BO3 and Play all 3 sets', () => {
+    const bo3 = computeStandings([
+      m('1','A','B',2,0,[[25,20],[25,20]]),
+      m('2','C','D',2,1,[[25,20],[20,25],[15,10]]),
+    ], { preset:'bo3' }, {});
+    expect(bo3.rows.find(r=>r.teamName==='A')!.matchPoints).toBe(3);
+    expect(bo3.rows.find(r=>r.teamName==='B')!.matchPoints).toBe(0);
+    expect(bo3.rows.find(r=>r.teamName==='C')!.matchPoints).toBe(2);
+    expect(bo3.rows.find(r=>r.teamName==='D')!.matchPoints).toBe(1);
+
+    const pa3 = computeStandings([
+      m('3','E','F',3,0,[[25,20],[25,20],[25,20]]),
+      m('4','G','H',2,1,[[25,20],[20,25],[15,10]]),
+    ], { preset:'play_all_3' }, {});
+    expect(pa3.rows.find(r=>r.teamName==='E')!.matchPoints).toBe(3);
+    expect(pa3.rows.find(r=>r.teamName==='F')!.matchPoints).toBe(0);
+    expect(pa3.rows.find(r=>r.teamName==='G')!.matchPoints).toBe(2);
+    expect(pa3.rows.find(r=>r.teamName==='H')!.matchPoints).toBe(1);
+  });
+
+  it('includes enrolled zero-play teams and ranks them by tie-break rules', () => {
+    const matches = [m('1','A','B',3,0,[[25,20],[25,20],[25,20]])];
+    const base = computeStandings(matches, { preset: 'fivb' }, {});
+    const seeded = [...base.rows, { rank: 0, teamId: 'C', teamName: 'C', shortName: 'C', logoUrl: null, played: 0, won: 0, lost: 0, setsFor: 0, setsAgainst: 0, setRatio: null, pointsFor: 0, pointsAgainst: 0, pointRatio: null, matchPoints: 0, form: [] as any[] }];
+    const { rows } = computeStandingsWithSeededRows(seeded as any, matches, { preset: 'fivb' }, {});
+    expect(rows).toHaveLength(3);
+    expect(rows.find(r => r.teamName === 'C')).toBeTruthy();
+    expect(rows.find(r => r.teamName === 'C')!.played).toBe(0);
+    expect(rows.find(r => r.teamName === 'C')!.matchPoints).toBe(0);
+    // A has points, C has 0 -> C ranks below A/B
+    expect(rows[0].teamName).toBe('A');
+    expect(rows.map(r => r.rank)).toEqual([1,2,3]);
   });
 });

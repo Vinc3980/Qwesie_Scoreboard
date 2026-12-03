@@ -37,11 +37,14 @@ enum MatchEventType {
   SUBSTITUTION_RECORDED
   SET_STARTED
   SET_COMPLETED
+  SET_REOPENED
   MATCH_STARTED
   MATCH_COMPLETED
   MATCH_STATUS_CHANGED
   SERVING_TEAM_CHANGED
   ROTATION_ADVANCED
+  LIBERO_REPLACEMENT
+  POSITION_SWAPPED
   CORRECTION
   REVERSAL
   UNDO
@@ -77,6 +80,20 @@ enum BroadcastScene {
   MATCH_MOMENTUM
   FINAL
   BREAK_SLATE
+}
+
+enum CompetitionCategory {
+  MEN
+  WOMEN
+  MIXED
+}
+
+enum MatchStage {
+  LEAGUE
+  GROUP
+  PLAYOFF
+  FINAL
+  FRIENDLY
 }
 
 model User {
@@ -163,6 +180,7 @@ model Team {
   primaryColor         String?  @map("primary_color")
   secondaryColor       String?  @map("secondary_color")
   textColor            String?  @map("text_color")
+  category             CompetitionCategory? @map("category")
   createdAt            DateTime @default(now()) @map("created_at")
   updatedAt            DateTime @updatedAt @map("updated_at")
 
@@ -172,6 +190,7 @@ model Team {
   rosters         MatchRoster[]
   lineups         StartingLineup[]
   teamStatistics  TeamMatchStatistics[]
+  competitionEntries CompetitionTeam[]
 
   @@index([name])
   @@map("teams")
@@ -218,6 +237,8 @@ model Competition {
   logoUrl          String?  @map("logo_url")
   pointsRule       Json?    @map("points_rule")
   standingsConfig  Json?    @map("standings_config")
+  performanceIndexConfig Json? @map("performance_index_config")
+  brandKit         Json?    @map("brand_kit")
   scorebugThemeId  String?  @map("scorebug_theme_id")
   scorebugTheme    ScorebugTheme? @relation("CompetitionScorebugTheme", fields: [scorebugThemeId], references: [id], onDelete: SetNull)
   leaderboardThemeId String? @map("leaderboard_theme_id")
@@ -227,6 +248,8 @@ model Competition {
 
   tournaments      Tournament[]
   matches          Match[]
+  divisions        Division[]
+  teamEntries      CompetitionTeam[]
   scorebugThemes   ScorebugTheme[] @relation("CompetitionScorebugThemes")
   leaderboardThemes LeaderboardTheme[] @relation("CompetitionLeaderboardThemes")
 
@@ -234,6 +257,47 @@ model Competition {
   @@index([scorebugThemeId])
   @@index([leaderboardThemeId])
   @@map("competitions")
+}
+
+model Division {
+  id            String      @id @default(cuid())
+  competitionId String      @map("competition_id")
+  competition   Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  name          String
+  order         Int         @default(0)
+  category      CompetitionCategory? @map("category")
+  ageGroup      String?     @map("age_group")
+  groupNames    Json?       @map("group_names")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  entries CompetitionTeam[]
+  matches Match[] @relation("MatchDivision")
+
+  @@unique([competitionId, name])
+  @@index([competitionId, order])
+  @@map("divisions")
+}
+
+model CompetitionTeam {
+  id            String      @id @default(cuid())
+  competitionId String      @map("competition_id")
+  competition   Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  teamId        String      @map("team_id")
+  team          Team        @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  divisionId    String?     @map("division_id")
+  division      Division?   @relation(fields: [divisionId], references: [id], onDelete: SetNull)
+  group         String?
+  seed          Int?
+  status        String      @default("ACTIVE")
+  joinedAt      DateTime    @default(now()) @map("joined_at")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  @@unique([competitionId, teamId])
+  @@index([competitionId, divisionId])
+  @@index([teamId])
+  @@map("competition_teams")
 }
 
 model Tournament {
@@ -261,13 +325,34 @@ model Venue {
   country   String?
   address   String?
   capacity  Int?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  courts  Court[]
+  matches Match[]
+
+  @@index([name])
+  @@map("venues")
+}
+
+model Court {
+  id        String   @id @default(cuid())
+  venueId   String?  @map("venue_id")
+  venue     Venue?   @relation(fields: [venueId], references: [id], onDelete: SetNull)
+  name      String
+  code      String?
+  surface   String?
+  active    Boolean  @default(true)
+  sortOrder Int      @default(0) @map("sort_order")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   matches Match[]
 
+  @@index([venueId, sortOrder])
   @@index([name])
-  @@map("venues")
+  @@map("courts")
 }
 
 model Match {
@@ -279,6 +364,8 @@ model Match {
   tournament      Tournament? @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
   venueId         String?     @map("venue_id")
   venue           Venue?      @relation(fields: [venueId], references: [id], onDelete: SetNull)
+  courtId         String?     @map("court_id")
+  courtRef        Court?      @relation(fields: [courtId], references: [id], onDelete: SetNull)
   homeTeamId      String?     @map("home_team_id")
   homeTeam        Team?       @relation("HomeTeam", fields: [homeTeamId], references: [id], onDelete: SetNull)
   awayTeamId      String?     @map("away_team_id")
@@ -288,9 +375,16 @@ model Match {
   homeTeamName    String      @default("HOME TEAM") @map("home_team_name")
   awayTeamName    String      @default("AWAY TEAM") @map("away_team_name")
   tournamentName  String?     @map("tournament_name")
-  division        String?     
+  division        String?
+  divisionId      String?     @map("division_id")
+  divisionRef     Division?   @relation("MatchDivision", fields: [divisionId], references: [id], onDelete: SetNull)
+  category        CompetitionCategory? @map("category")
   group           String?
   round           String?
+  roundNumber     Int?        @map("round_number")
+  matchday        Int?        @map("matchday")
+  leg             Int?        @map("leg")
+  stage           MatchStage? @map("stage")
   court           String?
   venueType       String?     @map("venue_type")
   ruleset         String?     @map("ruleset")
@@ -315,7 +409,20 @@ model Match {
   rallyScoring        Boolean @default(true) @map("rally_scoring")
   timeoutsPerSet      Int     @default(2) @map("timeouts_per_set")
   substitutionsPerSet Int     @default(6) @map("substitutions_per_set")
+  substitutionPairing String  @default("lenient") @map("substitution_pairing")
+  liberoMayServe      Boolean @default(false) @map("libero_may_serve")
   confirmSetEnd       Boolean @default(true) @map("confirm_set_end")
+  setTransitionMode   String  @default("MANUAL") @map("set_transition_mode")
+  breakDurationSeconds Int    @default(180) @map("break_duration_seconds")
+  autoStartNextSet    Boolean @default(true) @map("auto_start_next_set")
+  setEndUndoWindowSeconds Int @default(5) @map("set_end_undo_window_seconds")
+  nextSetAutoStartAt  DateTime? @map("next_set_auto_start_at")
+  nextSetAutoStartSetNumber Int? @map("next_set_auto_start_set_number")
+  nextSetAutoStartHeld Boolean @default(false) @map("next_set_auto_start_held")
+  playAllSets         Boolean @default(false) @map("play_all_sets")
+  setsToPlay          Int?    @map("sets_to_play")
+  setPointsConfig     Json?   @map("set_points_config")
+  tiebreakByTotalPoints Boolean @default(true) @map("tiebreak_by_total_points")
 
   startedAt DateTime? @map("started_at")
   endedAt   DateTime? @map("ended_at")
@@ -336,6 +443,7 @@ model Match {
   auditLogs          AuditLog[]
   onAirCourts        CourtOnAir[]
   scorebugThemeId    String?  @map("scorebug_theme_id")
+  brandKit           Json?    @map("brand_kit")
   scorebugTheme      ScorebugTheme? @relation("MatchScorebugTheme", fields: [scorebugThemeId], references: [id], onDelete: SetNull)
 
   @@index([status])
@@ -343,6 +451,7 @@ model Match {
   @@index([status, scheduledAt])
   @@index([competitionId])
   @@index([competitionId, division])
+  @@index([competitionId, divisionId])
   @@index([competitionId, scheduledAt])
   @@index([tournamentId])
   @@index([venueId])
@@ -686,4 +795,13 @@ model CourtOnAir {
 
   @@index([matchId])
   @@map("court_on_air")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json?
+  updatedAt DateTime @updatedAt @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("system_settings")
 }

@@ -25,8 +25,10 @@ const LiveControlPage = lazy(() => import('./pages/LiveControlPage.js').then(m =
 const LiveControlClassicPage = lazy(() => import('./pages/LiveControlClassicPage.js').then(m => ({ default: m.LiveControlClassicPage })));
 const ScorebugDesignerPage = lazy(() => import('./pages/ScorebugDesignerPage.js').then(m => ({ default: m.ScorebugDesignerPage })));
 const TeamsPage = lazy(() => import('./pages/TeamsPage.js').then(m => ({ default: m.TeamsPage })));
+const TeamEditPage = lazy(() => import('./pages/TeamEditPage.js').then(m => ({ default: m.TeamEditPage })));
 const PlayersPage = lazy(() => import('./pages/PlayersPage.js').then(m => ({ default: m.PlayersPage })));
 const CompetitionsPage = lazy(() => import('./pages/CompetitionsPage.js').then(m => ({ default: m.CompetitionsPage })));
+const CompetitionEditPage = lazy(() => import('./pages/CompetitionEditPage.js').then(m => ({ default: m.CompetitionEditPage })));
 const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage.js').then(m => ({ default: m.LeaderboardPage })));
 const FixturesPage = lazy(() => import('./pages/FixturesPage.js').then(m => ({ default: m.FixturesPage })));
 const PublicStandingsPage = lazy(() => import('./pages/PublicStandingsPage.js').then(m => ({ default: m.PublicStandingsPage })));
@@ -132,6 +134,7 @@ function RoutedApp() {
           <Route path="/broadcast/:matchId/team-squad-profiles" element={<BroadcastGraphicsPage />} />
           <Route path="/broadcast/:matchId/team-roster-grid" element={<BroadcastGraphicsPage />} />
           <Route path="/broadcast/:matchId/player-spotlight" element={<BroadcastGraphicsPage />} />
+          <Route path="/broadcast/:matchId/top-10" element={<BroadcastGraphicsPage />} />
           <Route path="/broadcast/:matchId/team-comparison" element={<BroadcastGraphicsPage />} />
           <Route path="/broadcast/:matchId/match-statistics" element={<BroadcastGraphicsPage />} />
           <Route path="/broadcast/:matchId/set-results" element={<BroadcastGraphicsPage />} />
@@ -144,6 +147,7 @@ function RoutedApp() {
           <Route path="/p/:competitionId/standings" element={<PublicStandingsPage />} />
           <Route path="/p/:competitionId/fixtures" element={<PublicFixturesPage />} />
           <Route path="/p/:competitionId/leaderboard/players" element={<PublicPlayerLeaderboardPage />} />
+          <Route path="/p/:competitionId/leaderboard/top10" element={<PublicPlayerLeaderboardPage />} />
           <Route path="/p/:competitionId/leaderboard/combined" element={<PublicCombinedLeaderboardPage />} />
 
           <Route path="/" element={<RequireAuth><RootLayout /></RequireAuth>}>
@@ -159,8 +163,12 @@ function RoutedApp() {
             <Route path="live-classic/:id" element={<LiveControlClassicPage />} />
             <Route path="design/scorebug" element={<ScorebugDesignerPage />} />
             <Route path="teams" element={<TeamsPage />} />
+            <Route path="teams/new" element={<TeamEditPage />} />
+            <Route path="teams/:id/edit" element={<TeamEditPage />} />
             <Route path="players" element={<PlayersPage />} />
             <Route path="competitions" element={<CompetitionsPage />} />
+            <Route path="competitions/new" element={<CompetitionEditPage />} />
+            <Route path="competitions/:id/edit" element={<CompetitionEditPage />} />
             <Route path="leaderboard" element={<LeaderboardPage />} />
             <Route path="leaderboards" element={<LeaderboardHubPage />} />
             <Route path="design/leaderboard" element={<LeaderboardDesignerPage />} />

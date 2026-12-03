@@ -5,7 +5,10 @@ export * from './types/api.types.js';
 export * from './validation/match.schemas.js';
 export * from './scorebug/theme.js';
 export * from './leaderboard/theme.js';
+export * from './brand/brand.js';
 export * from './utils/courtLayout.js';
+export * from './utils/rotation.js';
+export * from './utils/playerImport.js';
 
 export function parseBulkPlayerRows(text: string) {
   const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);

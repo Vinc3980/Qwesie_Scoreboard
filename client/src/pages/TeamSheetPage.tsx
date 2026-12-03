@@ -19,6 +19,14 @@ function toAssignments(slots: any[]): LineupAssignments {
   return assignmentsFromArray(arr);
 }
 
+function ageFromDob(dob: any): number | null {
+  if (!dob) return null;
+  const d = new Date(dob); if (Number.isNaN(d.getTime())) return null;
+  const now = new Date(); let age = now.getFullYear() - d.getFullYear();
+  const m = now.getMonth() - d.getMonth(); if (m < 0 || (m === 0 && now.getDate() < d.getDate())) age--;
+  return age >= 0 ? age : null;
+}
+
 function rosterToCourtPlayers(roster: any[]): CourtPlayer[] {
   return (roster || []).map((p: any) => ({
     id: String(p.playerId || p.id),
@@ -66,6 +74,7 @@ const TeamBlock: React.FC<{ team: SheetTeam; match: any; blank?: boolean }> = ({
               <th className="border border-gray-300 px-2 py-1 w-14">Photo</th>
               <th className="border border-gray-300 px-2 py-1 w-14">#</th>
               <th className="border border-gray-300 px-2 py-1 text-left">Name</th>
+              <th className="border border-gray-300 px-2 py-1 w-24">DOB / Age</th>
               <th className="border border-gray-300 px-2 py-1 w-24">Position</th>
               <th className="border border-gray-300 px-2 py-1 w-14">C</th>
               <th className="border border-gray-300 px-2 py-1 w-14">L</th>
@@ -77,9 +86,10 @@ const TeamBlock: React.FC<{ team: SheetTeam; match: any; blank?: boolean }> = ({
                 <td className="border border-gray-300 px-1 py-1 text-center">{!blank && (p.thumbUrl || p.photoUrl) ? <img src={p.thumbUrl || p.photoUrl} alt="" className="w-8 h-8 rounded object-cover inline-block" width={32} height={32} loading="lazy" /> : <div className="w-8 h-8 rounded bg-gray-200 inline-block" />}</td>
                 <td className="border border-gray-300 px-2 py-1 text-center font-semibold">{blank ? '' : (p.jerseyNumber ?? '')}</td>
                 <td className="border border-gray-300 px-2 py-1">{blank ? '' : (p.name || '')}</td>
+                <td className="border border-gray-300 px-2 py-1 text-center">{blank ? '' : (p.dateOfBirth ? `${p.dateOfBirth}${ageFromDob(p.dateOfBirth) != null ? ` (${ageFromDob(p.dateOfBirth)})` : ''}` : '')}</td>
                 <td className="border border-gray-300 px-2 py-1 text-center">{blank ? '' : (p.position || '')}</td>
-                <td className="border border-gray-300 px-2 py-1 text-center">{!blank && p.isCaptain ? '●' : ''}</td>
-                <td className="border border-gray-300 px-2 py-1 text-center">{!blank && p.isLibero ? '●' : ''}</td>
+                <td className="border border-gray-300 px-2 py-1 text-center">{!blank && p.isCaptain ? 'C' : ''}</td>
+                <td className="border border-gray-300 px-2 py-1 text-center">{!blank && p.isLibero ? 'L' : ''}</td>
               </tr>
             ))}
           </tbody>

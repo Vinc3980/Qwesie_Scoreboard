@@ -1,6 +1,8 @@
 ﻿import { Request, Response } from 'express';
 import os from 'os';
 import { env } from '../config/env.js';
+import { prisma } from '../config/database.js';
+import { sanitizeBrandKit } from '@qwesie/shared';
 import { getConnectedClientsInfo } from '../sockets/socketManager.js';
 
 function getLanAddresses() {
@@ -28,5 +30,24 @@ export class SystemController {
       },
       timestamp: new Date().toISOString(),
     });
+  }
+
+  static async getGlobalBrand(_req: Request, res: Response) {
+    try {
+      const row = await (prisma as any).systemSetting.findUnique({ where: { key: 'brand.global' } });
+      return res.json({ success: true, data: row?.value ?? null, timestamp: new Date().toISOString() });
+    } catch {
+      return res.json({ success: true, data: null, timestamp: new Date().toISOString() });
+    }
+  }
+
+  static async setGlobalBrand(req: Request, res: Response) {
+    const value = req.body?.brandKit === null ? null : (sanitizeBrandKit(req.body?.brandKit) as any) ?? null;
+    const row = await (prisma as any).systemSetting.upsert({
+      where: { key: 'brand.global' },
+      update: { value },
+      create: { key: 'brand.global', value },
+    });
+    return res.json({ success: true, data: row.value, message: 'Global brand updated', timestamp: new Date().toISOString() });
   }
 }

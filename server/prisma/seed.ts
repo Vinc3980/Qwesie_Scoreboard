@@ -132,6 +132,60 @@ async function main() {
     await prisma.match.update({ where: { id: matchId }, data: { status: 'SCHEDULED', revision: { increment: 1 } } });
   }
 
+  // Sample competition with divisions and enrollments
+  const competition = await prisma.competition.upsert({
+    where: { id: 'demo-competition-2026' },
+    update: { name: 'Demo League 2026', season: '2026', organizer: 'Qwesie', description: 'Sample competition with divisions and enrolled teams.' },
+    create: { id: 'demo-competition-2026', name: 'Demo League 2026', season: '2026', organizer: 'Qwesie', description: 'Sample competition with divisions and enrolled teams.' },
+  } as any);
+
+  const divA = await (prisma as any).division.upsert({
+    where: { competitionId_name: { competitionId: competition.id, name: "Men's Division" } },
+    update: { order: 0 },
+    create: { competitionId: competition.id, name: "Men's Division", order: 0 },
+  });
+  const divB = await (prisma as any).division.upsert({
+    where: { competitionId_name: { competitionId: competition.id, name: "Women's Division" } },
+    update: { order: 1 },
+    create: { competitionId: competition.id, name: "Women's Division", order: 1 },
+  });
+
+  const extraTeams = [
+    { code: 'ACR', name: 'ACCRA SPIKERS', shortName: 'ACR', primaryColor: '#dc2626', secondaryColor: '#7f1d1d', textColor: '#ffffff' },
+    { code: 'KMS', name: 'KUMASI STARS', shortName: 'KMS', primaryColor: '#16a34a', secondaryColor: '#14532d', textColor: '#ffffff' },
+  ];
+  for (const t of extraTeams) {
+    const team = await prisma.team.upsert({
+      where: { code: t.code },
+      update: { name: t.name, shortName: t.shortName, primaryColor: t.primaryColor, secondaryColor: t.secondaryColor, textColor: t.textColor },
+      create: { name: t.name, shortName: t.shortName, code: t.code, primaryColor: t.primaryColor, secondaryColor: t.secondaryColor, textColor: t.textColor },
+    });
+    teams[t.code] = team;
+  }
+
+  const enrollments: Array<{ teamCode: string; divisionId: string }> = [
+    { teamCode: 'ELW', divisionId: divA.id },
+    { teamCode: 'NAV', divisionId: divA.id },
+    { teamCode: 'ACR', divisionId: divB.id },
+    { teamCode: 'KMS', divisionId: divB.id },
+  ];
+  for (const e of enrollments) {
+    const team = teams[e.teamCode];
+    if (!team) continue;
+    await (prisma as any).competitionTeam.upsert({
+      where: { competitionId_teamId: { competitionId: competition.id, teamId: team.id } },
+      update: { divisionId: e.divisionId, status: 'ACTIVE' },
+      create: { competitionId: competition.id, teamId: team.id, divisionId: e.divisionId, status: 'ACTIVE' },
+    });
+  }
+
+  if (matchId) {
+    await prisma.match.update({
+      where: { id: matchId },
+      data: { competitionId: competition.id, divisionId: divA.id, division: "Men's Division" } as any,
+    }).catch(() => {});
+  }
+
   console.log('Stage A seed complete');
 }
 

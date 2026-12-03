@@ -50,15 +50,37 @@ export function resolveTeamColors(a: TeamBrandInput, b: TeamBrandInput) {
     b: { main: bMain, alt: bAlt, text: pickReadableText(bMain, b.textColor) },
   };
 }
-export function applyTeamCssVars(el: HTMLElement | null, match: any) {
+export function applyTeamCssVars(el: HTMLElement | null, match: any, brand?: any) {
   if (!el) return;
   const ta = match?.teams?.A || {};
   const tb = match?.teams?.B || {};
   const { a, b } = resolveTeamColors(ta, tb);
+  const prominence = brand?.teamColorProminence || 'full';
   el.style.setProperty('--team-a', a.main);
   el.style.setProperty('--team-a-2', ta.secondaryColor || a.alt);
   el.style.setProperty('--team-a-text', a.text);
   el.style.setProperty('--team-b', b.main);
   el.style.setProperty('--team-b-2', tb.secondaryColor || b.alt);
   el.style.setProperty('--team-b-text', b.text);
+  el.style.setProperty('--team-a-raw', a.main);
+  el.style.setProperty('--team-b-raw', b.main);
+  el.style.setProperty('--team-prominence', prominence);
+  el.dataset.teamProminence = prominence;
+}
+
+export function applyBrandCssVars(el: HTMLElement | null, brand?: any) {
+  if (!el || !brand) return;
+  const map: Record<string, string | undefined> = {
+    '--brand-primary': brand.primary,
+    '--brand-secondary': brand.secondary,
+    '--brand-accent': brand.accent,
+    '--brand-background': brand.background,
+    '--brand-surface': brand.surface,
+    '--brand-text': brand.text,
+    '--brand-muted': brand.muted,
+    '--brand-font': brand.fontFamily,
+  };
+  for (const [k, v] of Object.entries(map)) if (v) el.style.setProperty(k, String(v));
+  if (brand.gradient) el.style.setProperty('--brand-gradient', String(brand.gradient));
+  el.dataset.brandSource = brand.source || 'default';
 }

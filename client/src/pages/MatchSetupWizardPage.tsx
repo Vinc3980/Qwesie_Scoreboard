@@ -14,6 +14,7 @@ import { Button } from '../components/ui/Button.js';
 import { Input, Label, Select, Textarea } from '../components/ui/Input.js';
 import { Badge } from '../components/ui/Badge.js';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { loadSettings } from './SettingsPage.js';
 import { useCurrentMatch } from '../contexts/CurrentMatchContext.js';
 import { parseBulkPlayerRows } from '@qwesie/shared';
 import { formatApiError } from '../utils/apiErrors.js';
@@ -217,10 +218,34 @@ export const MatchSetupWizardPage: React.FC = () => {
   const [teamHasNoPlayers, setTeamHasNoPlayers] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
   const [rowIssues, setRowIssues] = useState<{ A: RowIssueMap; B: RowIssueMap }>({ A: {}, B: {} });
 
-  const [form, setForm] = useState<any>({
-    competitionId: '', tournamentId: '', division: '', court: '', venueType: 'INDOOR', scheduledAt: '', match_no: '',
-    ruleset: 'FIVB_BO5', bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, timeoutsPerSet: 2, substitutionsPerSet: 6, confirmSetEnd: true,
-    referee1: '', referee2: '', homeTeamId: '', awayTeamId: ''
+  const [form, setForm] = useState<any>(() => {
+    const s = loadSettings().match;
+    const mapRuleset = (r: string) => r === 'BO5_25_15' ? 'FIVB_BO5' : r === 'BO3_25_15' ? 'BO3' : r === 'PLAY_ALL_3' ? 'PLAY_ALL_3' : r === 'BO5_25_25' ? 'CUSTOM' : r === 'CUSTOM' ? 'CUSTOM' : 'FIVB_BO5';
+    const ruleset = mapRuleset(s.ruleset);
+    const setsToPlay = Number(s.setsToPlay || s.bestOfSets || 5);
+    const bestOfSets = Number(s.bestOfSets || 5);
+    const setPoints = Array.isArray(s.setPoints) && s.setPoints.length ? s.setPoints : Array.from({ length: bestOfSets }, (_, i) => ({ points: i + 1 === bestOfSets ? s.finalSetPoints : s.regularSetPoints, minDiff: 2 }));
+    return {
+      competitionId: '', tournamentId: '', division: '', divisionId: '', court: String(s.defaultCourt || ''), venueType: 'INDOOR', scheduledAt: '', match_no: '',
+      ruleset,
+      bestOfSets,
+      setsToWin: s.playAllSets ? Math.max(1, Math.ceil((setsToPlay + 1) / 2)) : Math.max(1, Math.ceil(bestOfSets / 2)),
+      regularSetPoints: Number(s.regularSetPoints || 25),
+      finalSetPoints: Number(s.finalSetPoints || 15),
+      minPointDifference: 2,
+      timeoutsPerSet: Number(s.timeoutsPerSet ?? 2),
+      substitutionsPerSet: Number(s.substitutionsPerSet ?? 6),
+      confirmSetEnd: s.confirmSetEnd !== false,
+      setTransitionMode: (s as any).setTransitionMode || (s.confirmSetEnd === false ? 'FULL_AUTO' : 'MANUAL'),
+      breakDurationSeconds: Number((s as any).breakDurationSeconds ?? 180),
+      autoStartNextSet: (s as any).autoStartNextSet !== false,
+      setEndUndoWindowSeconds: Number((s as any).setEndUndoWindowSeconds ?? 5),
+      playAllSets: !!s.playAllSets,
+      setsToPlay,
+      setPoints,
+      tiebreakByTotalPoints: s.tiebreakByTotalPoints !== false,
+      referee1: '', referee2: '', homeTeamId: '', awayTeamId: ''
+    };
   });
   const [homeRows, setHomeRows] = useState<RosterRow[]>([emptyRow(), emptyRow(), emptyRow(), emptyRow(), emptyRow(), emptyRow()]);
   const [awayRows, setAwayRows] = useState<RosterRow[]>([emptyRow(), emptyRow(), emptyRow(), emptyRow(), emptyRow(), emptyRow()]);
@@ -231,6 +256,33 @@ export const MatchSetupWizardPage: React.FC = () => {
 
   const teamsQ = useQuery({ queryKey: ['teams'], queryFn: teamsApi.list });
   const compsQ = useQuery({ queryKey: ['competitions'], queryFn: competitionsApi.list });
+  const divisionsQ = useQuery({ queryKey: ['competition-divisions', form.competitionId], queryFn: () => competitionsApi.divisions(form.competitionId), enabled: !!form.competitionId });
+  const divisions = (divisionsQ.data || []).map((d: any) => typeof d === 'string' ? { id: d, name: d } : d);
+  const enrollmentsQ = useQuery({ queryKey: ['competition-enrollments', form.competitionId, form.divisionId], queryFn: () => competitionsApi.listEnrollments(form.competitionId, form.divisionId ? { divisionId: form.divisionId } : {}), enabled: !!form.competitionId });
+  const enrolledTeamIds = new Set(((enrollmentsQ.data || []) as any[]).map((e: any) => e.teamId || e.team?.id).filter(Boolean));
+  const eligibleTeams = form.competitionId && form.divisionId ? (teamsQ.data || []).filter((t: any) => enrolledTeamIds.has(t.id)) : (teamsQ.data || []);
+
+  // When two teams are picked and no competition/division selected, auto-fill from a shared enrollment.
+  useEffect(() => {
+    if (!form.homeTeamId || !form.awayTeamId) return;
+    if (form.competitionId && form.divisionId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [homeEns, awayEns] = await Promise.all([teamsApi.listEnrollments(form.homeTeamId), teamsApi.listEnrollments(form.awayTeamId)]);
+        if (cancelled) return;
+        const awaySet = new Set((awayEns || []).map((e: any) => `${e.competitionId}:${e.divisionId || ''}`));
+        const common = (homeEns || []).find((e: any) => awaySet.has(`${e.competitionId}:${e.divisionId || ''}`));
+        if (common) {
+          setForm((prev: any) => {
+            if (prev.competitionId && prev.divisionId) return prev;
+            return { ...prev, competitionId: prev.competitionId || common.competitionId, divisionId: prev.divisionId || common.divisionId || '', division: prev.division || common.division?.name || '' };
+          });
+        }
+      } catch { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [form.homeTeamId, form.awayTeamId, form.competitionId, form.divisionId]);
   const poll = usePollingFallback(20_000);
   const matchesQ = useQuery({ queryKey: ['matches'], queryFn: matchApi.listMatches, refetchInterval: poll, staleTime: 10_000 });
   const matchQ = useQuery({ queryKey: ['match', matchId], queryFn: () => matchApi.getMatchById(matchId!), enabled: !!matchId, refetchInterval: poll, staleTime: 10_000 });
@@ -243,12 +295,19 @@ export const MatchSetupWizardPage: React.FC = () => {
     if (!m) return;
     setForm((f: any) => ({
       ...f,
-      competitionId: m.competitionId || '', tournamentId: m.tournamentId || '', division: m.division || '', court: m.court || '', venueType: m.venueType || 'INDOOR',
+      competitionId: m.competitionId || '', tournamentId: m.tournamentId || '', division: m.division || '', divisionId: (m as any).divisionId || '', court: m.court || '', venueType: m.venueType || 'INDOOR',
       scheduledAt: m.scheduledAt ? String(m.scheduledAt).slice(0,16) : (m.match_date ? `${m.match_date}T00:00` : ''),
       match_no: m.match_no || '', ruleset: m.ruleset || f.ruleset, referee1: m.referee1 || '', referee2: m.referee2 || '',
       homeTeamId: m.teams?.A?.id || '', awayTeamId: m.teams?.B?.id || '',
       bestOfSets: m.rules?.bestOfSets ?? f.bestOfSets, setsToWin: m.rules?.setsToWin ?? f.setsToWin, regularSetPoints: m.rules?.regularSetPoints ?? f.regularSetPoints,
       finalSetPoints: m.rules?.finalSetPoints ?? f.finalSetPoints, minPointDifference: m.rules?.minPointDifference ?? f.minPointDifference, timeoutsPerSet: m.rules?.timeoutsPerSet ?? f.timeoutsPerSet, substitutionsPerSet: m.rules?.substitutionsPerSet ?? f.substitutionsPerSet, confirmSetEnd: m.rules?.confirmSetEnd !== false,
+      setTransitionMode: m.rules?.setTransitionMode ?? f.setTransitionMode,
+      breakDurationSeconds: m.rules?.breakDurationSeconds ?? f.breakDurationSeconds,
+      autoStartNextSet: m.rules?.autoStartNextSet ?? f.autoStartNextSet,
+      setEndUndoWindowSeconds: m.rules?.setEndUndoWindowSeconds ?? f.setEndUndoWindowSeconds,
+      playAllSets: !!m.rules?.playAllSets, setsToPlay: m.rules?.setsToPlay ?? f.setsToPlay ?? m.rules?.bestOfSets ?? f.bestOfSets,
+      setPoints: Array.isArray(m.rules?.setPoints) && m.rules.setPoints.length ? m.rules.setPoints : f.setPoints,
+      tiebreakByTotalPoints: m.rules?.tiebreakByTotalPoints !== false,
     }));
 
     const toLineup = (team: any) => {
@@ -308,10 +367,26 @@ export const MatchSetupWizardPage: React.FC = () => {
     const created = await matchApi.createMatch({
       homeTeamId: form.homeTeamId || undefined, awayTeamId: form.awayTeamId || undefined,
       competitionId: form.competitionId || undefined, tournamentId: form.tournamentId || undefined,
-      division: form.division, court: form.court, venueType: form.venueType, match_no: form.match_no,
+      division: form.division, divisionId: form.divisionId || undefined, court: form.court, venueType: form.venueType, match_no: form.match_no,
       scheduledAt: form.scheduledAt || undefined, ruleset: form.ruleset,
       confirmSetEnd: form.confirmSetEnd !== false,
-      ...(form.ruleset === 'CUSTOM' ? { bestOfSets: +form.bestOfSets, setsToWin: +form.setsToWin, regularSetPoints: +form.regularSetPoints, finalSetPoints: +form.finalSetPoints, minPointDifference: +form.minPointDifference, timeoutsPerSet: +form.timeoutsPerSet, substitutionsPerSet: +form.substitutionsPerSet } : {}),
+      setTransitionMode: form.setTransitionMode || 'MANUAL',
+      breakDurationSeconds: Number(form.breakDurationSeconds ?? 180),
+      autoStartNextSet: form.autoStartNextSet !== false,
+      setEndUndoWindowSeconds: Number(form.setEndUndoWindowSeconds ?? 5),
+      ...((form.ruleset === 'CUSTOM' || form.ruleset === 'PLAY_ALL_3') ? {
+        bestOfSets: +form.bestOfSets,
+        setsToWin: +form.setsToWin,
+        regularSetPoints: +form.regularSetPoints,
+        finalSetPoints: +form.finalSetPoints,
+        minPointDifference: +form.minPointDifference,
+        timeoutsPerSet: +form.timeoutsPerSet,
+        substitutionsPerSet: +form.substitutionsPerSet,
+        playAllSets: !!form.playAllSets,
+        setsToPlay: +form.setsToPlay,
+        setPoints: Array.isArray(form.setPoints) ? form.setPoints.map((sp: any) => ({ points: +sp.points || 25, minDiff: +sp.minDiff || 2 })) : undefined,
+        tiebreakByTotalPoints: form.tiebreakByTotalPoints !== false,
+      } : {}),
       referee1: form.referee1, referee2: form.referee2,
     } as any);
     const newId: string = String(created?.id || '');
@@ -340,7 +415,7 @@ export const MatchSetupWizardPage: React.FC = () => {
     const t = setTimeout(() => { autosave().catch(()=>{}); }, 800);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchId, form.homeTeamId, form.awayTeamId, form.competitionId, form.tournamentId, form.division, form.court, form.venueType, form.scheduledAt, form.match_no, form.ruleset, form.referee1, form.referee2, form.bestOfSets, form.setsToWin, form.regularSetPoints, form.finalSetPoints, form.minPointDifference, form.timeoutsPerSet, form.substitutionsPerSet, form.confirmSetEnd]);
+  }, [matchId, form.homeTeamId, form.awayTeamId, form.competitionId, form.tournamentId, form.division, form.divisionId, form.court, form.venueType, form.scheduledAt, form.match_no, form.ruleset, form.referee1, form.referee2, form.bestOfSets, form.setsToWin, form.regularSetPoints, form.finalSetPoints, form.minPointDifference, form.timeoutsPerSet, form.substitutionsPerSet, form.confirmSetEnd, form.setTransitionMode, form.breakDurationSeconds, form.autoStartNextSet, form.setEndUndoWindowSeconds, form.playAllSets, form.setsToPlay, form.tiebreakByTotalPoints, JSON.stringify(form.setPoints)]);
 
   const mergeTeamRows = (existing: RosterRow[], teamRows: RosterRow[]) => {
     const byId = new Map(existing.filter(r => r.playerId).map(r => [r.playerId as string, r]));
@@ -567,8 +642,8 @@ export const MatchSetupWizardPage: React.FC = () => {
         <Card>
           <CardHeader><CardTitle>1. Match details</CardTitle></CardHeader>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div><Label>Competition</Label><Select value={form.competitionId} onChange={e=>setForm({...form, competitionId:e.target.value})}><option value="">Select competition (or none)</option>{comps.map((c:any)=><option key={c.id} value={c.id}>{c.name} {c.season?`(${c.season})`:''}</option>)}</Select></div>
-            <div><Label>Division</Label><Input value={form.division} onChange={e=>setForm({...form, division:e.target.value})} placeholder="Division" /></div>
+            <div><Label>Competition</Label><Select value={form.competitionId} onChange={e=>setForm({...form, competitionId:e.target.value, divisionId:'', division:''})}><option value="">Select competition (or none)</option>{comps.map((c:any)=><option key={c.id} value={c.id}>{c.name} {c.season?`(${c.season})`:''}</option>)}</Select></div>
+            <div><Label>Division</Label><Select value={form.divisionId || ''} onChange={e=>{ const d=divisions.find((x:any)=>x.id===e.target.value); setForm({...form, divisionId: e.target.value, division: d?.name || ''}); }} disabled={!form.competitionId}><option value="">{form.competitionId ? 'Select division' : 'Select competition first'}</option>{divisions.map((d:any)=><option key={d.id} value={d.id}>{d.name}</option>)}</Select></div>
             <div>
               <Label>Court / Venue</Label>
               <Input
@@ -584,16 +659,40 @@ export const MatchSetupWizardPage: React.FC = () => {
             <div><Label>Venue type</Label><Select value={form.venueType} onChange={e=>setForm({...form, venueType:e.target.value})}><option value="INDOOR">Indoor</option><option value="OUTDOOR">Outdoor</option><option value="BEACH">Beach</option></Select></div>
             <div><Label>Date & time</Label><Input type="datetime-local" value={form.scheduledAt} onChange={e=>setForm({...form, scheduledAt:e.target.value})} /></div>
             <div><Label>Match number</Label><Input value={form.match_no} onChange={e=>setForm({...form, match_no:e.target.value})} placeholder="Auto" /></div>
-            <div className="md:col-span-2"><Label>Ruleset preset</Label><Select value={form.ruleset} onChange={e=>setForm({...form, ruleset:e.target.value})}><option value="FIVB_BO5">Official (FIVB Best of 5)</option><option value="BO3">Best of 3</option><option value="CUSTOM">Custom</option></Select></div>
-            {form.ruleset==='CUSTOM' && (<>
-              <div><Label>Best of sets</Label><Input type="number" value={form.bestOfSets} onChange={e=>setForm({...form,bestOfSets:+e.target.value})} /></div>
-              <div><Label>Sets to win</Label><Input type="number" value={form.setsToWin} onChange={e=>setForm({...form,setsToWin:+e.target.value})} /></div>
+            <div className="md:col-span-2"><Label>Ruleset preset</Label><Select value={form.ruleset} onChange={e=>{
+              const ruleset = e.target.value;
+              if (ruleset === 'FIVB_BO5') setForm((f:any)=>({ ...f, ruleset, bestOfSets:5, setsToWin:3, regularSetPoints:25, finalSetPoints:15, minPointDifference:2, playAllSets:false, setsToPlay:5, setPoints:[{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}], tiebreakByTotalPoints:true }));
+              else if (ruleset === 'BO3') setForm((f:any)=>({ ...f, ruleset, bestOfSets:3, setsToWin:2, regularSetPoints:25, finalSetPoints:15, minPointDifference:2, playAllSets:false, setsToPlay:3, setPoints:[{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}], tiebreakByTotalPoints:true }));
+              else if (ruleset === 'PLAY_ALL_3') setForm((f:any)=>({ ...f, ruleset, bestOfSets:3, setsToWin:2, regularSetPoints:25, finalSetPoints:15, minPointDifference:2, playAllSets:true, setsToPlay:3, setPoints:(Array.isArray(f.setPoints)&&f.setPoints.length===3?f.setPoints:[{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}]), tiebreakByTotalPoints:f.tiebreakByTotalPoints !== false }));
+              else setForm((f:any)=>({ ...f, ruleset }));
+            }}><option value="FIVB_BO5">Official (FIVB Best of 5)</option><option value="BO3">Best of 3</option><option value="PLAY_ALL_3">Play all 3 sets</option><option value="CUSTOM">Custom</option></Select></div>
+            {(form.ruleset==='CUSTOM' || form.ruleset==='PLAY_ALL_3') && (<>
+              {form.ruleset==='CUSTOM' && <div><Label>Best of sets</Label><Input type="number" value={form.bestOfSets} onChange={e=>{ const n=Math.max(1,Math.min(7,+e.target.value||1)); setForm((f:any)=>{ const sp=Array.from({length:n},(_,i)=>f.setPoints?.[i]||{points:i+1===n?+f.finalSetPoints||15:+f.regularSetPoints||25,minDiff:+f.minPointDifference||2}); return {...f,bestOfSets:n,setsToPlay: f.playAllSets ? n : f.setsToPlay, setPoints: sp};}); }} /></div>}
+              {form.ruleset==='CUSTOM' && <div><Label>Sets to win</Label><Input type="number" value={form.setsToWin} onChange={e=>setForm({...form,setsToWin:+e.target.value})} disabled={!!form.playAllSets} /></div>}
               <div><Label>Regular set points</Label><Input type="number" value={form.regularSetPoints} onChange={e=>setForm({...form,regularSetPoints:+e.target.value})} /></div>
               <div><Label>Final set points</Label><Input type="number" value={form.finalSetPoints} onChange={e=>setForm({...form,finalSetPoints:+e.target.value})} /></div>
               <div><Label>Win by (min diff)</Label><Input type="number" value={form.minPointDifference} onChange={e=>setForm({...form,minPointDifference:+e.target.value})} /></div>
               <div><Label>Timeouts/subs per set</Label><div className="flex gap-2"><Input type="number" value={form.timeoutsPerSet} onChange={e=>setForm({...form,timeoutsPerSet:+e.target.value})} /><Input type="number" value={form.substitutionsPerSet} onChange={e=>setForm({...form,substitutionsPerSet:+e.target.value})} /></div></div>
+              {form.ruleset==='CUSTOM' && <div><Label>Play all sets</Label><Select value={String(!!form.playAllSets)} onChange={e=>{ const on=e.target.value==='true'; setForm((f:any)=>{ const n=on ? (+f.setsToPlay||+f.bestOfSets||3) : (+f.bestOfSets||5); const sp=Array.from({length:n},(_,i)=>f.setPoints?.[i]||{points:i+1===n?+f.finalSetPoints||15:+f.regularSetPoints||25,minDiff:+f.minPointDifference||2}); return {...f, playAllSets:on, setsToPlay:n, bestOfSets:n, setsToWin: on ? Math.max(1,Math.ceil((n+1)/2)) : f.setsToWin, setPoints:sp}; }); }}><option value="false">No - end at sets to win</option><option value="true">Yes - play all sets</option></Select></div>}
+              {(form.ruleset==='PLAY_ALL_3' || !!form.playAllSets) && <div><Label>Sets to play</Label><Input type="number" value={form.setsToPlay} onChange={e=>{ const n=Math.max(1,Math.min(7,+e.target.value||3)); setForm((f:any)=>{ const sp=Array.from({length:n},(_,i)=>f.setPoints?.[i]||{points:i+1===n?+f.finalSetPoints||15:+f.regularSetPoints||25,minDiff:+f.minPointDifference||2}); return {...f, setsToPlay:n, bestOfSets:n, setsToWin: Math.max(1,Math.ceil((n+1)/2)), setPoints:sp}; }); }} /></div>}
+              {(form.ruleset==='PLAY_ALL_3' || !!form.playAllSets) && <div><Label>Tiebreak if sets tied</Label><Select value={String(form.tiebreakByTotalPoints !== false)} onChange={e=>setForm({...form, tiebreakByTotalPoints: e.target.value==='true'})}><option value="true">Total points scored</option><option value="false">No tiebreak (draw possible)</option></Select></div>}
+              <div className="md:col-span-2">
+                <Label>Points per set</Label>
+                <div className="space-y-2">
+                  {(Array.isArray(form.setPoints) ? form.setPoints : []).slice(0, (form.playAllSets?+form.setsToPlay:+form.bestOfSets)||5).map((sp:any, idx:number) => (
+                    <div key={idx} className="grid grid-cols-[80px_1fr_1fr] gap-2 items-center">
+                      <div className="text-xs text-fg-muted">Set {idx+1}{idx+1===((form.playAllSets?+form.setsToPlay:+form.bestOfSets)||5)?' (last)':''}</div>
+                      <Input type="number" min={1} max={50} value={sp.points} onChange={e=>{ const v=+e.target.value; setForm((f:any)=>{ const next=[...(f.setPoints||[])]; next[idx]={...(next[idx]||{points:25,minDiff:2}), points:v}; return {...f,setPoints:next, ruleset: f.ruleset}; }); }} placeholder="Points" />
+                      <Input type="number" min={1} max={10} value={sp.minDiff} onChange={e=>{ const v=+e.target.value; setForm((f:any)=>{ const next=[...(f.setPoints||[])]; next[idx]={...(next[idx]||{points:25,minDiff:2}), minDiff:v}; return {...f,setPoints:next}; }); }} placeholder="Min diff" />
+                    </div>
+                  ))}
+                </div>
+              </div>
             </>)}
-            <div><Label>End set confirmation</Label><Select value={String(form.confirmSetEnd !== false)} onChange={e=>setForm({...form, confirmSetEnd: e.target.value === 'true'})}><option value="true">Confirm before ending set</option><option value="false">Auto-end at winning score</option></Select></div>
+            <div><Label>Set transition mode</Label><Select value={form.setTransitionMode || 'MANUAL'} onChange={e=>{ const m=e.target.value; setForm({...form, setTransitionMode:m, confirmSetEnd: m !== 'FULL_AUTO'}); }}><option value="MANUAL">Manual (End Set / Start Set)</option><option value="CONFIRM_THEN_AUTO">Confirm, then auto-start next set</option><option value="FULL_AUTO">Auto-end after undo window</option></Select></div>
+            <div><Label>Break length (seconds)</Label><Input type="number" min={0} max={3600} value={form.breakDurationSeconds ?? 180} onChange={e=>setForm({...form, breakDurationSeconds: Math.max(0, Math.min(3600, +e.target.value||0))})} /></div>
+            <div><Label>Auto-start next set at break end</Label><Select value={String(form.autoStartNextSet !== false)} onChange={e=>setForm({...form, autoStartNextSet: e.target.value==='true'})}><option value="true">On</option><option value="false">Off</option></Select></div>
+            <div><Label>Full-auto undo window (s)</Label><Input type="number" min={0} max={30} value={form.setEndUndoWindowSeconds ?? 5} onChange={e=>setForm({...form, setEndUndoWindowSeconds: Math.max(0, Math.min(30, +e.target.value||0))})} /></div>
             <div><Label>First referee</Label><Input value={form.referee1} onChange={e=>setForm({...form, referee1:e.target.value})} /></div>
             <div><Label>Second referee</Label><Input value={form.referee2} onChange={e=>setForm({...form, referee2:e.target.value})} /></div>
           </div>
@@ -604,9 +703,12 @@ export const MatchSetupWizardPage: React.FC = () => {
         <Card>
           <CardHeader><CardTitle>2. Teams</CardTitle><Button variant="outline" size="sm" onClick={()=>navigate('/teams')}>+ Create/manage teams</Button></CardHeader>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div><Label htmlFor="home-team-select">Home team</Label><Select id="home-team-select" value={form.homeTeamId} onChange={e=>{setForm({...form, homeTeamId:e.target.value}); setHomeRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,A:false}));}}><option value="">Select team</option>{teams.map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''})</option>)}</Select></div>
-            <div><Label htmlFor="away-team-select">Away team</Label><Select id="away-team-select" value={form.awayTeamId} onChange={e=>{setForm({...form, awayTeamId:e.target.value}); setAwayRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,B:false}));}}><option value="">Select team</option>{teams.map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''})</option>)}</Select></div>
+            <div><Label htmlFor="home-team-select">Home team</Label><Select id="home-team-select" value={form.homeTeamId} onChange={e=>{setForm({...form, homeTeamId:e.target.value}); setHomeRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,A:false}));}}><option value="">Select team</option>{(eligibleTeams.length ? eligibleTeams : teams).map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''})</option>)}</Select></div>
+            <div><Label htmlFor="away-team-select">Away team</Label><Select id="away-team-select" value={form.awayTeamId} onChange={e=>{setForm({...form, awayTeamId:e.target.value}); setAwayRows([emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow(),emptyRow()]); setTeamHasNoPlayers(p=>({...p,B:false}));}}><option value="">Select team</option>{(eligibleTeams.length ? eligibleTeams : teams).map((t:any)=><option key={t.id} value={t.id}>{t.name} ({t.shortName||t.code||''})</option>)}</Select></div>
           </div>
+          {form.competitionId && form.divisionId && (form.homeTeamId || form.awayTeamId) && ((form.homeTeamId && !enrolledTeamIds.has(form.homeTeamId)) || (form.awayTeamId && !enrolledTeamIds.has(form.awayTeamId))) && (
+            <div className="mt-2 text-xs text-warning bg-warning/10 border border-warning/30 rounded p-2">Selected team is not enrolled in this division. Use an enrolled team or change division (override only for friendlies/playoffs).</div>
+          )}
           <p className="text-xs text-fg-muted mt-3">Use Teams page to create/edit teams, logos and colors. Rosters and starting six are saved per match in steps 3-4.</p>
         </Card>
       )}

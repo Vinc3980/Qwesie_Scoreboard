@@ -10,6 +10,7 @@ import { tournamentsRouter } from './tournaments.routes.js';
 import { uploadsRouter } from './uploads.routes.js';
 import { systemRouter } from './system.routes.js';
 import { courtRouter } from './court.routes.js';
+import { venuesRouter, courtsRouter } from './venues.routes.js';
 import { scorebugThemeRouter } from './scorebugTheme.routes.js';
 import { leaderboardRouter, publicLeaderboardRouter } from './leaderboard.routes.js';
 
@@ -23,6 +24,8 @@ apiRouter.use('/v1/scorebug-themes', scorebugThemeRouter);
 apiRouter.use('/v1/health', healthRouter);
 apiRouter.use('/v1/system', systemRouter);
 apiRouter.use('/v1/system/courts', courtRouter);
+apiRouter.use('/v1/venues', venuesRouter);
+apiRouter.use('/v1/courts', courtsRouter);
 apiRouter.use('/v1/teams', teamsRouter);
 apiRouter.use('/v1/players', playersRouter);
 apiRouter.use('/v1/competitions', competitionsRouter);

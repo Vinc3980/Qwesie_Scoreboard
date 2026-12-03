@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { listLeaderboardThemes, getLeaderboardTheme, createLeaderboardTheme, updateLeaderboardTheme, deleteLeaderboardTheme, resolveLeaderboardTheme, duplicateLeaderboardTheme, setDefaultLeaderboardTheme } from '../services/leaderboardTheme.service.js';
-import { getPlayerLeaderboard } from '../services/playerLeaderboard.service.js';
+import { getPlayerLeaderboard, getPlayerOfTheMatch, getPerformanceConfig, savePerformanceConfig, PERFORMANCE_PRESETS, DEFAULT_PERFORMANCE_CONFIG, describePerformanceFormula, normalizePerformanceConfig } from '../services/playerLeaderboard.service.js';
 import { getCompetitionStandings } from '../services/standings.service.js';
 import { prisma } from '../config/database.js';
 import { setActiveGraphicState } from '../services/broadcast.service.js';
@@ -89,11 +89,15 @@ export class LeaderboardController {
         competitionId,
         category: (String(req.query.category || 'points') as any),
         division: req.query.division ? String(req.query.division) : null,
+        divisionId: req.query.divisionId ? String(req.query.divisionId) : null,
         group: req.query.group ? String(req.query.group) : null,
         teamId: req.query.teamId ? String(req.query.teamId) : null,
+        matchId: req.query.matchId ? String(req.query.matchId) : null,
+        position: req.query.position ? String(req.query.position) : null,
         from: req.query.from ? new Date(String(req.query.from)) : null,
         to: req.query.to ? new Date(String(req.query.to)) : null,
-        minMatches: req.query.minMatches ? Number(req.query.minMatches) : 1,
+        minMatches: req.query.minMatches ? Number(req.query.minMatches) : undefined,
+        minSets: req.query.minSets ? Number(req.query.minSets) : undefined,
         provisional: req.query.provisional === 'true',
         limit: req.query.limit ? Number(req.query.limit) : 20,
       });
@@ -101,14 +105,53 @@ export class LeaderboardController {
     } catch(e){next(e);}
   }
 
+  static async performanceConfig(req: Request, res: Response, next: NextFunction) {
+    try {
+      const competitionId = String(req.params.competitionId || req.query.competitionId || '');
+      if (!competitionId) return bad(res,400,'competitionId required');
+      const config = await getPerformanceConfig(competitionId);
+      ok(res, {
+        config,
+        presets: PERFORMANCE_PRESETS,
+        defaults: DEFAULT_PERFORMANCE_CONFIG,
+        formula: describePerformanceFormula(config),
+      });
+    } catch(e){next(e);}
+  }
+
+  static async savePerformanceConfig(req: Request, res: Response, next: NextFunction) {
+    try {
+      const competitionId = String(req.params.competitionId || '');
+      if (!competitionId) return bad(res,400,'competitionId required');
+      const config = await savePerformanceConfig(competitionId, req.body || {});
+      const normalized = normalizePerformanceConfig(config);
+      ok(res, {
+        config: normalized,
+        presets: PERFORMANCE_PRESETS,
+        defaults: DEFAULT_PERFORMANCE_CONFIG,
+        formula: describePerformanceFormula(normalized),
+      }, 'Performance index settings saved');
+    } catch(e){next(e);}
+  }
+
+  static async playerOfTheMatch(req: Request, res: Response, next: NextFunction) {
+    try {
+      const matchId = String(req.params.matchId || req.query.matchId || '');
+      if (!matchId) return bad(res,400,'matchId required');
+      ok(res, await getPlayerOfTheMatch(matchId));
+    } catch(e){next(e);}
+  }
+
   static async combined(req: Request, res: Response, next: NextFunction) {
     try {
       const competitionId = String(req.params.competitionId || '');
       const division = req.query.division ? String(req.query.division) : undefined;
-      const standings = await getCompetitionStandings(competitionId, { division });
+      const divisionId = req.query.divisionId ? String(req.query.divisionId) : undefined;
+      const standings = await getCompetitionStandings(competitionId, { division, divisionId });
+      const divisionName = (standings as any)?.division || division || null;
       const cats = ['points','aces','blocks','kills'] as const;
       const leaders: any = {};
-      for (const c of cats) leaders[c] = await getPlayerLeaderboard({ competitionId, category: c as any, division: division || null, limit: 5 });
+      for (const c of cats) leaders[c] = await getPlayerLeaderboard({ competitionId, category: c as any, division: divisionName, limit: 5 });
       ok(res, { standings, leaders, generatedAt: new Date().toISOString() });
     } catch(e){next(e);}
   }

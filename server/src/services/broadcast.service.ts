@@ -1,10 +1,12 @@
 import { prisma } from '../config/database.js';
 import { broadcastActiveGraphicState, broadcastOutputPreviewState, broadcastOutputSceneState } from '../sockets/socketManager.js';
-import { OutputSceneState, legacyScorebugSettingsFromTheme, scorebugThemeConfigFromLegacy, getBuiltinScorebugTheme } from '@qwesie/shared';
+import { OutputSceneState, legacyScorebugSettingsFromTheme, scorebugThemeConfigFromLegacy, getBuiltinScorebugTheme, resolveBrandKit, sanitizeBrandKit } from '@qwesie/shared';
 import { logger } from '../utils/logger.js';
 import { getResolvedScorebugThemeForMatch } from './scorebugTheme.service.js';
+import { getCompetitionStandings } from './standings.service.js';
+import { getPlayerLeaderboard, getPlayerOfTheMatch } from './playerLeaderboard.service.js';
 
-export type GraphicTemplateId = 'MATCH_INTRO'|'TEAM_INTRO'|'STARTING_LINEUP'|'STARTING_SIX_COURT'|'TEAM_SQUAD_PROFILES'|'TEAM_ROSTER_GRID'|'PLAYER_SPOTLIGHT'|'TEAM_COMPARISON'|'MATCH_STATISTICS'|'SET_RESULT'|'MATCH_MOMENTUM'|'TOP_PERFORMERS'|'FINAL_MATCH_RESULT'|'SET_ANALYSIS'|'PLAYER_LEADERBOARD'|'LEADERBOARD'|'FIXTURES'|'PLAYER_LEADERS'|'PLAYER_LEADERS_GRID'|'LEADERBOARD_COMBINED';
+export type GraphicTemplateId = 'MATCH_INTRO'|'TEAM_INTRO'|'STARTING_LINEUP'|'STARTING_SIX_COURT'|'TEAM_SQUAD_PROFILES'|'TEAM_ROSTER_GRID'|'PLAYER_SPOTLIGHT'|'TEAM_COMPARISON'|'MATCH_STATISTICS'|'SET_RESULT'|'MATCH_MOMENTUM'|'TOP_PERFORMERS'|'FINAL_MATCH_RESULT'|'SET_ANALYSIS'|'PLAYER_LEADERBOARD'|'LEADERBOARD'|'FIXTURES'|'PLAYER_LEADERS'|'PLAYER_LEADERS_GRID'|'LEADERBOARD_COMBINED'|'PLAYER_TOP10'|'SUBSTITUTION'|'SERVER';
 export type BreakType = 'TEAM_A_TIMEOUT'|'TEAM_B_TIMEOUT'|'BETWEEN_SET'|'TECHNICAL_TIMEOUT'|'MATCH_SUSPENSION'|'NONE';
 
 export type GraphicCue = {
@@ -16,7 +18,7 @@ export type GraphicCue = {
 
 type Scene = OutputSceneState['scene'];
 
-const DEFAULT_AUTO = { setBreakSeconds: 20, timeoutSeconds: 30, setBreakEnabled: true, timeoutEnabled: true, finalEnabled: true, midMatchAfterSet: null as number | null, midMatchSeconds: 20, attributionOnAir: 'off' as 'off' | 'auto' | 'one-click' };
+const DEFAULT_AUTO = { setBreakSeconds: 20, timeoutSeconds: 30, setBreakEnabled: true, timeoutEnabled: true, finalEnabled: true, midMatchAfterSet: null as number | null, midMatchSeconds: 20, attributionOnAir: 'off' as 'off' | 'auto' | 'one-click', substitutionOnAir: 'off' as 'off' | 'auto' | 'ask', substitutionSeconds: 6, serverOnAir: false };
 const pendingTimers = new Map<string, NodeJS.Timeout>();
 
 function clearPendingTimer(matchId: string) {
@@ -45,6 +47,9 @@ export const GRAPHIC_TEMPLATES: Array<{ id: GraphicTemplateId; name: string; des
   { id: 'PLAYER_LEADERS', name: 'Player Leaders', description: 'Top players for one category.' },
   { id: 'PLAYER_LEADERS_GRID', name: 'Player Leaders Grid', description: 'Multiple player leader categories in a grid.' },
   { id: 'LEADERBOARD_COMBINED', name: 'Leaderboard Combined', description: 'Standings plus top player categories.' },
+  { id: 'PLAYER_TOP10', name: 'Top 10 Performers', description: 'Performance index top 10 with photos, ranks, per-set values and trend.' },
+  { id: 'SUBSTITUTION', name: 'Substitution', description: 'On-air substitution lower third/panel showing OUT and IN players.' },
+  { id: 'SERVER', name: 'Server', description: 'Lower third showing the current server after a side-out.' },
 ];
 
 // --- Studio/graphics template API adapters ---
@@ -70,6 +75,9 @@ const TEMPLATE_TO_SCENE: Record<string, Scene> = {
   PLAYER_LEADERS: 'PLAYER_SPOTLIGHT',
   PLAYER_LEADERS_GRID: 'MATCH_STATS',
   LEADERBOARD_COMBINED: 'MATCH_STATS',
+  PLAYER_TOP10: 'PLAYER_SPOTLIGHT',
+  SUBSTITUTION: 'PLAYER_SPOTLIGHT',
+  SERVER: 'PLAYER_SPOTLIGHT',
   SCOREBUG: 'PLAY',
 };
 
@@ -91,6 +99,15 @@ function sceneToTemplate(scene: Scene): string {
 
 function isTimedScene(scene: Scene) {
   return scene !== 'PLAY';
+}
+
+function isFullScreenScene(scene: Scene) {
+  return scene === 'LINEUPS' || scene === 'MATCH_STATS' || scene === 'FINAL' || scene === 'SET_BREAK' || scene === 'TIMEOUT' || scene === 'BREAK_SLATE';
+}
+
+function cueFromRowPayload(payload: any): GraphicCue {
+  const template = payload?.activeTemplate && payload.activeTemplate !== 'SCOREBUG' ? String(payload.activeTemplate) : null;
+  return { template, payload: (payload?.graphicPayload && typeof payload.graphicPayload === 'object') ? payload.graphicPayload : {}, duration: null, autoReturn: false };
 }
 
 function normalizeCue(input: any): GraphicCue {
@@ -142,7 +159,7 @@ async function ensureRow(matchId: string) {
   return row;
 }
 
-export function toState(row: any, revision = 0, resolvedTheme?: any): OutputSceneState {
+export function toState(row: any, revision = 0, resolvedTheme?: any, resolvedBrand?: any): OutputSceneState {
   const payload = (row.payload || {}) as any;
   const sb = payload.scorebug || {};
   const scene = (row.scene || 'PLAY') as Scene;
@@ -205,6 +222,7 @@ export function toState(row: any, revision = 0, resolvedTheme?: any): OutputScen
       themeName: themeMeta?.name ?? null,
     },
     scorebugTheme: themeMeta,
+    brand: resolvedBrand || null,
     lock: !!row.lockScene,
     timerEndsAt: row.timerEndsAt ? new Date(row.timerEndsAt).toISOString() : null,
     autoTriggers: { ...DEFAULT_AUTO, ...(payload.autoTriggers || {}) },
@@ -234,10 +252,33 @@ function graphicStateFromRow(row: any) {
   };
 }
 
+async function getResolvedBrandForMatch(matchId: string, resolvedTheme?: any) {
+  const match = await prisma.match.findUnique({
+    where: { id: matchId },
+    select: {
+      brandKit: true,
+      competition: { select: { brandKit: true } },
+    } as any,
+  });
+  let globalBrand: any = null;
+  try {
+    const row = await (prisma as any).systemSetting.findUnique({ where: { key: 'brand.global' } });
+    globalBrand = row?.value ?? null;
+  } catch { /* optional */ }
+  const themeBrand = resolvedTheme?.config?.brandKit ?? resolvedTheme?.brandKit ?? null;
+  return resolveBrandKit({
+    matchOverride: (match as any)?.brandKit || null,
+    themeOverride: themeBrand,
+    competitionBrand: (match?.competition as any)?.brandKit || null,
+    globalBrand,
+  });
+}
+
 async function emitProgram(matchId: string, row: any) {
   const match = await prisma.match.findUnique({ where: { id: matchId }, select: { revision: true, court: true } });
   const theme = await getResolvedScorebugThemeForMatch(matchId).catch(() => null);
-  const state = toState(row, match?.revision || 0, theme);
+  const brand = await getResolvedBrandForMatch(matchId, theme).catch(() => null);
+  const state = toState(row, match?.revision || 0, theme, brand);
   broadcastOutputSceneState(matchId, state, match?.court); // program/OBS only
   try { broadcastActiveGraphicState(matchId, graphicStateFromRow(row), match?.court); } catch {}
   return state;
@@ -262,18 +303,27 @@ function scheduleAutoReturn(matchId: string, scene: Scene, endsAt: Date, next?: 
       if ((cur.scene as any) !== scene) return;
       const curEnds = cur.timerEndsAt ? new Date(cur.timerEndsAt).getTime() : 0;
       if (curEnds && curEnds > Date.now() + 100) return; // extended/replaced
-      const nextScene = next?.scene || 'PLAY';
-      const nextEnds = nextScene !== 'PLAY' && next?.seconds && next.seconds > 0
-        ? new Date(Date.now() + next.seconds * 1000)
-        : null;
       const curPayload = (cur.payload as any) || {};
-      const nextTemplate = nextScene === 'PLAY' ? 'SCOREBUG' : (next?.template ?? curPayload.activeTemplate ?? sceneToTemplate(nextScene));
+      const restoreCue = !next ? curPayload.restoreCue : null;
+      let nextScene: Scene = next?.scene || 'PLAY';
+      let nextTemplate: string | null = nextScene === 'PLAY' ? 'SCOREBUG' : (next?.template ?? curPayload.activeTemplate ?? sceneToTemplate(nextScene));
+      let nextGraphicPayload: Record<string, any> = nextScene === 'PLAY' ? {} : (next?.payload ?? curPayload.graphicPayload ?? {});
+      let nextEnds: Date | null = nextScene !== 'PLAY' && next?.seconds && next.seconds > 0 ? new Date(Date.now() + next.seconds * 1000) : null;
+      if (!next && restoreCue && restoreCue.template) {
+        const rc = normalizeCue(restoreCue);
+        const rp = cueToProgram(rc);
+        nextScene = rp.scene;
+        nextTemplate = rp.template || 'SCOREBUG';
+        nextGraphicPayload = rp.payload || {};
+        nextEnds = rp.timerEndsAt;
+      }
       const nextPayload = {
         ...curPayload,
         activeTemplate: nextTemplate,
-        graphicPayload: nextScene === 'PLAY' ? {} : (next?.payload ?? curPayload.graphicPayload ?? {}),
-        graphicStartedAt: nextScene === 'PLAY' ? null : (next?.startedAt ?? (nextEnds ? new Date().toISOString() : (curPayload.graphicStartedAt || new Date().toISOString()))),
+        graphicPayload: nextScene === 'PLAY' ? {} : nextGraphicPayload,
+        graphicStartedAt: nextScene === 'PLAY' ? null : (next?.startedAt ?? (nextEnds ? new Date().toISOString() : new Date().toISOString())),
         graphicVisible: nextScene !== 'PLAY',
+        restoreCue: null,
       };
       const back = await prisma.broadcastGraphicState.update({
         where: { id: cur.id },
@@ -299,7 +349,8 @@ export async function getOutputSceneState(matchId: string): Promise<OutputSceneS
   const row = await ensureRow(matchId);
   const match = await prisma.match.findUnique({ where: { id: matchId }, select: { revision: true } });
   const theme = await getResolvedScorebugThemeForMatch(matchId).catch(() => null);
-  return toState(row, match?.revision || 0, theme);
+  const brand = await getResolvedBrandForMatch(matchId, theme).catch(() => null);
+  return toState(row, match?.revision || 0, theme, brand);
 }
 
 export async function getOutputPreviewState(matchId: string) {
@@ -307,20 +358,102 @@ export async function getOutputPreviewState(matchId: string) {
   return previewStateFromRow(row);
 }
 
-async function applyProgramCue(matchId: string, cueInput: any, opts?: { durationOverride?: number | null; transition?: string | null }) {
+async function enrichLeagueCuePayload(matchId: string, template: string | null, payload: Record<string, any>) {
+  if (!template) return payload;
+  const t = String(template).toUpperCase();
+  const leagueTemplates = new Set(['LEADERBOARD','FIXTURES','PLAYER_LEADERBOARD','PLAYER_LEADERS','PLAYER_LEADERS_GRID','LEADERBOARD_COMBINED','PLAYER_TOP10']);
+  if (!leagueTemplates.has(t)) return payload;
+  const out: any = { ...(payload || {}) };
+  try {
+    const match = await prisma.match.findUnique({ where: { id: matchId }, select: { competitionId: true, divisionId: true, division: true } as any });
+    const competitionId = out.competitionId || (match as any)?.competitionId || null;
+    const divisionId = out.divisionId || (match as any)?.divisionId || null;
+    const division = out.division || (match as any)?.division || null;
+    out.competitionId = competitionId || out.competitionId;
+    if (divisionId && !out.divisionId) out.divisionId = divisionId;
+    if (division && !out.division) out.division = division;
+
+    if (!competitionId) { out.resolvedError = 'No competition'; return out; }
+
+    if (t === 'LEADERBOARD') {
+      const data = await getCompetitionStandings(String(competitionId), { divisionId, division, group: out.group || null, provisional: !!out.provisional }).catch(() => null);
+      if (data) out.resolvedStandings = data;
+    } else if (t === 'FIXTURES') {
+      const preset = String(out.preset || 'today').toLowerCase();
+      const now = new Date();
+      let where: any = { competitionId: String(competitionId) };
+      if (divisionId) where.OR = [{ divisionId: String(divisionId) }, { divisionId: null, division }];
+      else if (division) where.division = String(division);
+      if (preset === 'results') {
+        where.status = 'COMPLETED';
+        const items = await prisma.match.findMany({ where, include: { homeTeam: { select: { shortName: true, name: true } }, awayTeam: { select: { shortName: true, name: true } } }, orderBy: [{ scheduledAt: 'desc' }, { createdAt: 'desc' }], take: Math.max(1, Math.min(20, Number(out.limit) || 8)) } as any);
+        out.resolvedFixtures = { items: items.map((m: any) => ({ id: m.id, scheduledAt: m.scheduledAt, status: m.status, court: m.court, homeTeamName: m.homeTeamName, awayTeamName: m.awayTeamName, homeTeam: m.homeTeam, awayTeam: m.awayTeam, setsWonHome: m.setsWonHome, setsWonAway: m.setsWonAway })) };
+        if (!out.title) out.title = 'Results';
+      } else {
+        const start = new Date(now); start.setHours(0,0,0,0);
+        const end = new Date(start); end.setDate(end.getDate() + 1);
+        where.scheduledAt = { gte: start, lt: end };
+        if (out.from) where.scheduledAt.gte = new Date(out.from);
+        if (out.to) where.scheduledAt.lt = new Date(out.to);
+        const items = await prisma.match.findMany({ where, include: { homeTeam: { select: { shortName: true, name: true } }, awayTeam: { select: { shortName: true, name: true } } }, orderBy: [{ scheduledAt: 'asc' }, { createdAt: 'asc' }], take: Math.max(1, Math.min(20, Number(out.limit) || 8)) } as any);
+        out.resolvedFixtures = { items: items.map((m: any) => ({ id: m.id, scheduledAt: m.scheduledAt, status: m.status, court: m.court, homeTeamName: m.homeTeamName, awayTeamName: m.awayTeamName, homeTeam: m.homeTeam, awayTeam: m.awayTeam, setsWonHome: m.setsWonHome, setsWonAway: m.setsWonAway })) };
+        if (!out.title) out.title = "Today's Fixtures";
+      }
+    } else if (t === 'PLAYER_LEADERBOARD' || t === 'PLAYER_LEADERS') {
+      const category = String(out.category || 'points');
+      const data = await getPlayerLeaderboard({ competitionId: String(competitionId), category: category as any, division: division || null, divisionId: divisionId || null, limit: Math.max(1, Math.min(20, Number(out.limit) || 10)) }).catch(() => null);
+      if (data) out.resolvedLeaders = data;
+    } else if (t === 'PLAYER_LEADERS_GRID') {
+      const cats = Array.isArray(out.categories) && out.categories.length ? out.categories : ['points','aces','blocks','kills'];
+      const entries = await Promise.all(cats.slice(0,4).map(async (c: string) => [c, await getPlayerLeaderboard({ competitionId: String(competitionId), category: c as any, division: division || null, divisionId: divisionId || null, limit: 5 }).catch(() => null)]));
+      out.resolvedLeadersGrid = Object.fromEntries(entries);
+    } else if (t === 'LEADERBOARD_COMBINED') {
+      const standings = await getCompetitionStandings(String(competitionId), { divisionId, division, provisional: !!out.provisional }).catch(() => null);
+      const cats = ['points','aces','blocks','kills'];
+      const leaders: any = {};
+      for (const c of cats) leaders[c] = await getPlayerLeaderboard({ competitionId: String(competitionId), category: c as any, division: division || null, divisionId: divisionId || null, limit: 5 }).catch(() => null);
+      out.resolvedCombined = { standings, leaders };
+    } else if (t === 'PLAYER_TOP10') {
+      if (out.mode === 'award' || out.award) {
+        const potm = await getPlayerOfTheMatch(String(out.matchId || matchId)).catch(() => null);
+        if (potm) out.resolvedTop10 = potm;
+      } else {
+        const data = await getPlayerLeaderboard({ competitionId: String(competitionId), category: 'performanceIndex' as any, division: division || null, divisionId: divisionId || null, limit: Math.max(1, Math.min(10, Number(out.limit) || 10)), minSets: out.minSets != null ? Number(out.minSets) : undefined }).catch(() => null);
+        if (data) out.resolvedTop10 = data;
+      }
+    }
+  } catch (e: any) {
+    logger.warn(`enrichLeagueCuePayload failed for ${template}: ${e?.message || e}`);
+  }
+  return out;
+}
+
+async function applyProgramCue(matchId: string, cueInput: any, opts?: { durationOverride?: number | null; transition?: string | null; preserveRestoreCue?: boolean }) {
   const cue = normalizeCue(cueInput);
   if (opts && opts.durationOverride !== undefined) {
     cue.duration = opts.durationOverride != null && Number(opts.durationOverride) > 0 ? Math.max(1, Math.round(Number(opts.durationOverride))) : null;
   }
+  cue.payload = await enrichLeagueCuePayload(matchId, cue.template, cue.payload || {});
   const prog = cueToProgram(cue);
   const prev = await ensureRow(matchId);
   const prevPayload = (prev.payload as any) || {};
+  const prevTemplate = prevPayload.activeTemplate && prevPayload.activeTemplate !== 'SCOREBUG' ? String(prevPayload.activeTemplate) : null;
+  const prevRestoreCue = prevPayload.restoreCue || null;
+  // Save what was on air before a timed auto-return graphic so we can restore it.
+  let restoreCue = opts?.preserveRestoreCue ? prevRestoreCue : null;
+  if (prog.template && prog.timerEndsAt && cue.autoReturn !== false) {
+    // If a timed graphic is already on air, restore to what IT was supposed to restore to.
+    restoreCue = prevRestoreCue || (prevTemplate ? cueFromRowPayload(prevPayload) : { template: null, payload: {}, duration: null, autoReturn: false });
+  } else if (!prog.template) {
+    restoreCue = null;
+  }
   const payload = {
     ...prevPayload,
     activeTemplate: prog.template || 'SCOREBUG',
     graphicPayload: prog.payload || {},
     graphicStartedAt: prog.template ? new Date().toISOString() : null,
     graphicVisible: !!prog.template,
+    restoreCue,
   };
   const row = await prisma.broadcastGraphicState.update({
     where: { id: prev.id },
@@ -336,7 +469,14 @@ async function applyProgramCue(matchId: string, cueInput: any, opts?: { duration
   if (prog.timerEndsAt && isTimedScene(prog.scene)) {
     if (prog.timerEndsAt.getTime() <= Date.now() + 50) {
       const p = (row.payload as any) || {};
-      const back = await prisma.broadcastGraphicState.update({ where: { id: row.id }, data: { scene: 'PLAY' as any, timerEndsAt: null, isVisible: false, payload: { ...p, activeTemplate: 'SCOREBUG', graphicPayload: {}, graphicStartedAt: null, graphicVisible: false }, version: { increment: 1 } } as any });
+      const rc = p.restoreCue;
+      if (rc && rc.template) {
+        const backCue = normalizeCue(rc);
+        const backProg = cueToProgram(backCue);
+        const back = await prisma.broadcastGraphicState.update({ where: { id: row.id }, data: { scene: backProg.scene as any, timerEndsAt: backProg.timerEndsAt, isVisible: !!backProg.template, payload: { ...p, activeTemplate: backProg.template || 'SCOREBUG', graphicPayload: backProg.payload || {}, graphicStartedAt: backProg.template ? new Date().toISOString() : null, graphicVisible: !!backProg.template, restoreCue: null }, version: { increment: 1 } } as any });
+        return emitProgram(matchId, back);
+      }
+      const back = await prisma.broadcastGraphicState.update({ where: { id: row.id }, data: { scene: 'PLAY' as any, timerEndsAt: null, isVisible: false, payload: { ...p, activeTemplate: 'SCOREBUG', graphicPayload: {}, graphicStartedAt: null, graphicVisible: false, restoreCue: null }, version: { increment: 1 } } as any });
       return emitProgram(matchId, back);
     }
     scheduleAutoReturn(matchId, prog.scene, prog.timerEndsAt);
@@ -346,6 +486,7 @@ async function applyProgramCue(matchId: string, cueInput: any, opts?: { duration
 
 export async function setPreviewCue(matchId: string, cueInput: any) {
   const cue = normalizeCue(cueInput);
+  cue.payload = await enrichLeagueCuePayload(matchId, cue.template, cue.payload || {});
   const prev = await ensureRow(matchId);
   const prevPayload = (prev.payload as any) || {};
   const prevVer = Number(prevPayload.previewCue?.version || prevPayload.previewVersion || 0);
@@ -387,7 +528,8 @@ async function autoTransition(matchId: string, scene: Scene, seconds?: number | 
   const prev = await ensureRow(matchId);
   if (prev.lockScene) {
     const theme = await getResolvedScorebugThemeForMatch(matchId).catch(() => null);
-    return toState(prev, 0, theme);
+    const brand = await getResolvedBrandForMatch(matchId, theme).catch(() => null);
+    return toState(prev, 0, theme, brand);
   }
   const endsAt = seconds && seconds > 0 ? new Date(Date.now() + seconds * 1000) : null;
   const prevPayload = (prev.payload as any) || {};
@@ -443,6 +585,12 @@ export async function onMatchEventCommitted(matchId: string, eventType: string) 
       ? { scene: 'MATCH_STATS' as Scene, seconds: auto.midMatchSeconds ?? 20, template: 'MATCH_STATISTICS' as string }
       : undefined;
     await autoTransition(matchId, 'SET_BREAK', auto.setBreakSeconds, next);
+    try {
+      const { seq } = await readIntroSequenceRow(matchId);
+      if (seq.runDuringBreak && seq.steps.length > 0) {
+        await startIntroSequence(matchId, { index: 0, regenerate: false, mode: seq.mode, steps: seq.steps, runDuringBreak: true });
+      }
+    } catch (e) { logger.warn(`Run-during-break rundown failed for ${matchId}: ${(e as any)?.message || e}`); }
   } else if (eventType === 'TIMEOUT_CALLED' && auto.timeoutEnabled) {
     await autoTransition(matchId, 'TIMEOUT', auto.timeoutSeconds);
   } else if (eventType === 'MATCH_COMPLETED' && auto.finalEnabled) {
@@ -450,6 +598,28 @@ export async function onMatchEventCommitted(matchId: string, eventType: string) 
   } else if (eventType === 'MATCH_STATUS_CHANGED') {
     const match = await prisma.match.findUnique({ where: { id: matchId }, select: { status: true } });
     if (match?.status === 'COMPLETED' && auto.finalEnabled) await autoTransition(matchId, 'FINAL', null);
+    if (match?.status === 'LIVE') {
+      try { const { seq } = await readIntroSequenceRow(matchId); if (seq.runDuringBreak && seq.status === 'running') await controlIntroSequence(matchId, { action: 'stop' }); } catch {}
+    }
+  } else if (eventType === 'SET_STARTED') {
+    try { const { seq } = await readIntroSequenceRow(matchId); if (seq.runDuringBreak && seq.status === 'running') await controlIntroSequence(matchId, { action: 'stop' }); } catch {}
+  } else if (eventType === 'ROTATION_ADVANCED' && auto.serverOnAir) {
+    try {
+      const { MatchService } = await import('./match.service.js');
+      const state: any = await MatchService.getMatchState(matchId);
+      const side = state?.server;
+      const team = side ? state?.teams?.[side] : null;
+      const onCourt = Array.isArray(team?.onCourt) ? team.onCourt : (Array.isArray(team?.lineup) ? team.lineup : []);
+      const sp = onCourt.find((p: any) => p?.isServer) || onCourt[0] || null;
+      if (sp) {
+        await applyProgramCue(matchId, {
+          template: 'SERVER',
+          payload: { team: side, playerId: sp.playerId || sp.id, playerName: sp.name, jerseyNumber: sp.jerseyNumber, photoUrl: sp.photoUrl || sp.thumbUrl, action: 'SERVER', label: 'SERVER' },
+          duration: Number(auto.substitutionSeconds || 6),
+          autoReturn: true,
+        });
+      }
+    } catch (e) { logger.warn(`serverOnAir cue failed for ${matchId}: ${(e as Error)?.message || e}`); }
   }
 }
 
@@ -632,6 +802,7 @@ export async function endBreak(matchId: string) {
   const payload = { ...(prev.payload as any || {}), breakState: { ...old, active: false, endsAt: old.endsAt || new Date().toISOString(), suggestedTemplates: old.suggestedTemplates || [] } };
   const row = await prisma.broadcastGraphicState.update({ where: { id: prev.id }, data: { payload, version: { increment: 1 } } as any });
   await emitProgram(matchId, row);
+  try { const { seq } = await readIntroSequenceRow(matchId); if (seq.runDuringBreak && seq.status === 'running') await controlIntroSequence(matchId, { action: 'stop' }); } catch {}
   return readGraphicState(matchId);
 }
 
@@ -645,6 +816,7 @@ type IntroSequence = {
   endsAt: string | null;
   updatedAt: string;
   version: number;
+  runDuringBreak?: boolean;
 };
 
 const sequenceTimers = new Map<string, NodeJS.Timeout>();
@@ -655,7 +827,7 @@ function clearSequenceTimer(matchId: string) {
 }
 
 function defaultIntroSequence(): IntroSequence {
-  return { status: 'idle', mode: 'direct', steps: [], index: 0, endsAt: null, updatedAt: new Date().toISOString(), version: 0 };
+  return { status: 'idle', mode: 'direct', steps: [], index: 0, endsAt: null, updatedAt: new Date().toISOString(), version: 0, runDuringBreak: false };
 }
 
 function normalizeIntroSequence(raw: any): IntroSequence {
@@ -677,6 +849,7 @@ function normalizeIntroSequence(raw: any): IntroSequence {
     endsAt: raw.endsAt ? String(raw.endsAt) : null,
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : base.updatedAt,
     version: Number(raw.version) || 0,
+    runDuringBreak: !!raw.runDuringBreak,
   };
 }
 

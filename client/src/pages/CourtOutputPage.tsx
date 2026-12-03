@@ -167,6 +167,7 @@ function ScorebugInner({ stream, status, hiddenByGraphic = false }: { stream: an
             banner={banner}
             timerEndsAt={scene?.timerEndsAt ?? null}
             forceShow={true}
+            brand={(scene as any)?.brand}
           />
         </motion.div>
       ) : null}
@@ -227,7 +228,7 @@ function ResolvedOutput({ court, mode }: { court: string; mode: 'scorebug'|'grap
   const [courtMatch, setCourtMatch] = useState<{ matchId: string | null; status: string | null }>({ matchId: null, status: null });
   const [lastError, setLastError] = useState<string | null>(null);
 
-  // Court outputs follow whatever match is on the court: in play → pre-match →
+  // Court outputs follow whatever match is on the court: in play â†’ pre-match â†’
   // latest completed. Re-resolve on court active-match change event and poll as fallback.
   useEffect(() => {
     let alive = true;
@@ -285,7 +286,7 @@ function ResolvedOutput({ court, mode }: { court: string; mode: 'scorebug'|'grap
 
   const fullScreen = isFullScreenGraphic(stream.scene, status);
   return (
-    <ScaledStage match={stream.match || undefined} hideCursor bg={bg}>
+    <ScaledStage match={stream.match || undefined} brand={stream.scene?.brand} hideCursor bg={bg}>
       <div style={{ width: 1920, height: 1080, position: 'relative', background: 'transparent', fontFamily: '"Barlow Condensed", Inter, sans-serif' }}>
         <OutputErrorBoundary onError={setLastError} resetKey={`${revision}:${mode}:${stream.scene?.version ?? 0}`}>
           {mode === 'scorebug' && <ScorebugInner stream={stream} status={status} />}
@@ -314,7 +315,7 @@ function DemoOutput({ court, mode }: { court: string; mode: 'scorebug' | 'graphi
     setHistory: [{ number: 1, scoreA: 25, scoreB: 20, winner: 'A' }, { number: 2, scoreA: 18, scoreB: 16, winner: null }],
     events: [], flags: { setPoint: null, matchPoint: null, setWon: null, matchWon: null, courtSwitchDue: false, isDecidingSet: false, technicalTimeoutDue: false },
     revision: 1, lastEvent: null,
-    rules: { bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, rallyScoring: true, timeoutsPerSet: 2, substitutionsPerSet: 6 },
+    rules: { bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, rallyScoring: true, timeoutsPerSet: 2, substitutionsPerSet: 6, confirmSetEnd: true, playAllSets: false, setsToPlay: 5, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}], tiebreakByTotalPoints: true },
   };
   const demoScene = { scorebug: { visible: true, variant: 'classic', position: 'top-left', scale: 1, showSetHistory: false, showPreMatch: true, showLogos: true, showTournament: true, tournamentLabel: null }, scene: 'PLAY', template: null, payload: {}, startedAt: null, lock: false, timerEndsAt: null, autoTriggers: {}, version: 1, revision: 1 };
   const stream = { match: demoMatch, scene: demoScene, live: true, connected: true, revision: 1, lastSnapshotAt: Date.now(), lastError: null, matchId: 'demo', resolvedStatus: 'LIVE' } as any;
@@ -332,7 +333,7 @@ function DemoOutput({ court, mode }: { court: string; mode: 'scorebug' | 'graphi
           {effectiveMode === 'all' && (<><GraphicsInner stream={stream} status={status} /><ScorebugInner stream={stream} status={status} hiddenByGraphic={isFullScreenGraphic(stream.scene, status)} /></>)}
         </OutputErrorBoundary>
         <div style={{ position: 'absolute', top: 24, right: 24, zIndex: 9999, background: mode === 'test' ? 'rgba(16,185,129,0.92)' : '#b45309', color: mode === 'test' ? '#04140d' : '#fff', padding: '10px 14px', borderRadius: 8, fontWeight: 800, letterSpacing: '0.08em', fontSize: 12 }}>
-          {mode === 'test' ? `TEST OUTPUT OK · COURT ${court}` : 'SAMPLE DATA'}
+          {mode === 'test' ? `TEST OUTPUT OK Â· COURT ${court}` : 'SAMPLE DATA'}
         </div>
         {debugChip}
       </div>

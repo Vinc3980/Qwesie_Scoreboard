@@ -1,14 +1,15 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database.js';
-import { parseBulkPlayerRows } from '@qwesie/shared';
+import { parseBulkPlayerRows, parseDelimitedText, normalizeImportRow, validatePlayerImportRows } from '@qwesie/shared';
 import { deleteStoredKeys, shapePlayerMedia, shapeTeamMedia } from '../utils/media.js';
+import { invalidateStandingsCache } from '../services/standings.service.js';
 
 const ok = (res: Response, data: any, message?: string) => res.json({ success: true, data, message, timestamp: new Date().toISOString() });
 
 const TEAM_FIELDS = [
   'name', 'shortName', 'code', 'city', 'country', 'logoUrl', 'logoKey', 'logoThumbKey',
   'coachName', 'coachPhotoKey', 'coachPhotoThumbKey', 'assistantCoachName', 'managerName',
-  'teamPhotoKey', 'teamPhotoThumbKey', 'primaryColor', 'secondaryColor', 'textColor',
+  'teamPhotoKey', 'teamPhotoThumbKey', 'primaryColor', 'secondaryColor', 'textColor', 'category',
 ] as const;
 
 function pickTeamData(body: any) {
@@ -39,7 +40,10 @@ export class TeamsController {
     try {
       const team = await prisma.team.findUnique({
         where: { id: req.params.id },
-        include: { players: { orderBy: [{ jerseyNumber: 'asc' }, { lastName: 'asc' }] } },
+        include: {
+          players: { orderBy: [{ jerseyNumber: 'asc' }, { lastName: 'asc' }] },
+          competitionEntries: { include: { competition: { select: { id: true, name: true, season: true } }, division: { select: { id: true, name: true, order: true } } }, orderBy: [{ competition: { name: 'asc' } }] } as any,
+        } as any,
       });
       ok(res, shapeTeam(team));
     } catch (e) { next(e); }
@@ -57,33 +61,86 @@ export class TeamsController {
       const teamId = req.params.id;
       const text = String(req.body?.text || '');
       const dryRun = !!req.body?.dryRun;
-      const parsed = parseBulkPlayerRows(text);
-      const rows = parsed.rows;
-      const dup = new Map<number, number>();
-      for (const r of rows) if (r.jerseyNumber) dup.set(r.jerseyNumber, (dup.get(r.jerseyNumber) || 0) + 1);
-      for (const r of rows) if (r.jerseyNumber && (dup.get(r.jerseyNumber) || 0) > 1) { r.valid = false; r.errors.push('duplicate jersey in input'); }
+      const mode: 'merge' | 'replace' = req.body?.mode === 'replace' ? 'replace' : 'merge';
 
-      const jerseyNumbers = rows.filter(r => r.valid && r.jerseyNumber).map(r => r.jerseyNumber as number);
-      const existing = jerseyNumbers.length ? await prisma.player.findMany({ where: { teamId, jerseyNumber: { in: jerseyNumbers } }, select: { jerseyNumber: true } }) : [];
-      const existingSet = new Set(existing.map(e => e.jerseyNumber));
-      for (const r of rows) if (r.valid && r.jerseyNumber && existingSet.has(r.jerseyNumber)) { r.valid = false; r.errors.push('jersey already exists in team'); }
-
-      const valid = rows.filter(r => r.valid);
-      let createdCount = 0;
-      if (!dryRun && valid.length) {
-        const data = valid.map(r => ({
-          teamId,
-          jerseyNumber: r.jerseyNumber!,
-          firstName: r.name?.split(/\s+/)[0] || 'Player',
-          lastName: r.name?.split(/\s+/).slice(1).join(' ') || String(r.jerseyNumber),
-          displayName: r.name || String(r.jerseyNumber),
-          position: r.position || null,
-          isLibero: (r.position || '').toUpperCase() === 'L',
-        }));
-        const created = await prisma.player.createMany({ data, skipDuplicates: true });
-        createdCount = created.count;
+      // Support both new delimited text and legacy "7, K. Mensah, OH" paste
+      let rows: any[] = [];
+      let headers: string[] = [];
+      try {
+        const parsed = parseDelimitedText(text);
+        headers = parsed.headers;
+        rows = parsed.rows;
+      } catch {
+        rows = [];
       }
-      ok(res, { parsed: { ...parsed, rows }, createdCount, dryRun });
+      // Legacy fallback: if parser gave no recognizable headers, use parseBulkPlayerRows
+      const looksLikeLegacy = headers.length <= 1 && /(^|\n)\s*\d{1,2}[\s,\t]+/.test(text);
+      if (looksLikeLegacy) {
+        const legacy = parseBulkPlayerRows(text);
+        const mapped = legacy.rows.map((r: any, i: number) => ({
+          rowNumber: i + 2,
+          raw: { raw: r.raw },
+          data: r.valid ? {
+            firstName: r.name?.split(/\s+/)[0] || 'Player',
+            lastName: r.name?.split(/\s+/).slice(1).join(' ') || String(r.jerseyNumber),
+            displayName: r.name || String(r.jerseyNumber),
+            jerseyNumber: r.jerseyNumber,
+            position: r.position || null,
+            isLibero: (r.position || '').toUpperCase() === 'L',
+            isCaptain: false,
+            heightCm: null,
+            dateOfBirth: null,
+          } : undefined,
+          errors: (r.errors || []).map((m: string) => ({ message: m })),
+          warnings: [],
+          valid: !!r.valid,
+        }));
+        const valid = mapped.filter(r => r.valid);
+        let createdCount = 0;
+        if (!dryRun && valid.length) {
+          const data = valid.map(r => ({ teamId, ...r.data, dateOfBirth: null }));
+          const created = await prisma.player.createMany({ data: data as any, skipDuplicates: true });
+          createdCount = created.count;
+        }
+        return ok(res, { parsed: { rows: mapped, validCount: valid.length, errorCount: mapped.length - valid.length }, rows: mapped, createdCount, dryRun });
+      }
+
+      const normalized = rows.map((r, i) => normalizeImportRow(r, i + 2));
+      const existing = await prisma.player.findMany({ where: { teamId }, select: { id: true, jerseyNumber: true } });
+      const existingJerseys = new Set(existing.filter(p => p.jerseyNumber != null).map(p => Number(p.jerseyNumber)));
+      const validated = validatePlayerImportRows(normalized, { existingJerseys: mode === 'replace' ? new Set() : existingJerseys });
+      const valid = validated.filter(r => r.valid);
+
+      let createdCount = 0; let updatedCount = 0; let deletedCount = 0;
+      if (!dryRun && valid.length) {
+        if (mode === 'replace') {
+          const del = await prisma.player.deleteMany({ where: { teamId } });
+          deletedCount = del.count;
+        }
+        for (const r of valid) {
+          const data: any = {
+            teamId,
+            firstName: r.data.firstName,
+            lastName: r.data.lastName,
+            displayName: r.data.displayName || null,
+            jerseyNumber: r.data.jerseyNumber,
+            position: r.data.position || null,
+            isCaptain: !!r.data.isCaptain,
+            isLibero: !!r.data.isLibero,
+            heightCm: r.data.heightCm ?? null,
+            dateOfBirth: r.data.dateOfBirth ? new Date(r.data.dateOfBirth) : null,
+          };
+          const ex = mode === 'merge' ? existing.find(p => p.jerseyNumber === data.jerseyNumber) : null;
+          if (ex) { await prisma.player.update({ where: { id: ex.id }, data }); updatedCount++; }
+          else { await prisma.player.create({ data }); createdCount++; }
+        }
+      }
+
+      return ok(res, {
+        parsed: { rows: validated, validCount: valid.length, errorCount: validated.length - valid.length, headers },
+        rows: validated,
+        createdCount, updatedCount, deletedCount, dryRun, mode,
+      });
     } catch (e) { next(e); }
   }
 
@@ -94,6 +151,15 @@ export class TeamsController {
       if (!data.name) return res.status(400).json({ success: false, error: { message: 'Team name is required' }, timestamp: new Date().toISOString() });
       if (!data.shortName) data.shortName = data.name.slice(0, 4).toUpperCase();
       const team = await prisma.team.create({ data });
+      const competitionId = b.competitionId ? String(b.competitionId) : null;
+      if (competitionId) {
+        const divisionId = b.divisionId ? String(b.divisionId) : null;
+        await (prisma as any).competitionTeam.upsert({
+          where: { competitionId_teamId: { competitionId, teamId: team.id } },
+          update: { divisionId, status: 'ACTIVE' },
+          create: { competitionId, teamId: team.id, divisionId, status: 'ACTIVE' },
+        }).catch(() => {});
+      }
       ok(res, shapeTeam(team), 'Team created');
     } catch (e) { next(e); }
   }
@@ -122,6 +188,66 @@ export class TeamsController {
       await prisma.team.delete({ where: { id: req.params.id } });
       await deleteStoredKeys([existing.logoKey, existing.logoThumbKey, existing.coachPhotoKey, existing.coachPhotoThumbKey, existing.teamPhotoKey, existing.teamPhotoThumbKey]);
       ok(res, { id: req.params.id }, 'Team deleted');
+    } catch (e) { next(e); }
+  }
+
+  static async listEnrollments(req: Request, res: Response, next: NextFunction) {
+    try {
+      const teamId = req.params.id;
+      const rows = await (prisma as any).competitionTeam.findMany({
+        where: { teamId },
+        include: { competition: { select: { id: true, name: true, season: true } }, division: { select: { id: true, name: true, order: true } } },
+        orderBy: [{ competition: { name: 'asc' } }],
+      });
+      ok(res, rows);
+    } catch (e) { next(e); }
+  }
+
+  static async enroll(req: Request, res: Response, next: NextFunction) {
+    try {
+      const teamId = req.params.id;
+      const b = req.body || {};
+      const competitionId = String(b.competitionId || '');
+      if (!competitionId) return res.status(400).json({ success: false, error: { message: 'competitionId is required' }, timestamp: new Date().toISOString() });
+      const divisionId = b.divisionId ? String(b.divisionId) : null;
+      const row = await (prisma as any).competitionTeam.upsert({
+        where: { competitionId_teamId: { competitionId, teamId } },
+        update: { divisionId, status: 'ACTIVE', ...(b.group !== undefined ? { group: b.group || null } : {}) },
+        create: { competitionId, teamId, divisionId, group: b.group || null, status: 'ACTIVE' },
+        include: { competition: { select: { id: true, name: true, season: true } }, division: { select: { id: true, name: true } } },
+      });
+      invalidateStandingsCache(competitionId);
+      ok(res, row, 'Team enrolled');
+    } catch (e) { next(e); }
+  }
+
+  static async updateEnrollment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const teamId = req.params.id;
+      const entryId = req.params.entryId;
+      const b = req.body || {};
+      const existing = await (prisma as any).competitionTeam.findFirst({ where: { id: entryId, teamId } });
+      if (!existing) return res.status(404).json({ success: false, error: { message: 'Enrollment not found' }, timestamp: new Date().toISOString() });
+      const data: any = {};
+      if (b.divisionId !== undefined) data.divisionId = b.divisionId ? String(b.divisionId) : null;
+      if (b.group !== undefined) data.group = b.group || null;
+      if (b.seed !== undefined) data.seed = b.seed == null ? null : Number(b.seed);
+      if (b.status !== undefined) data.status = String(b.status);
+      const row = await (prisma as any).competitionTeam.update({ where: { id: entryId }, data, include: { competition: { select: { id: true, name: true } }, division: { select: { id: true, name: true } } } });
+      invalidateStandingsCache(existing.competitionId);
+      ok(res, row, 'Enrollment updated');
+    } catch (e) { next(e); }
+  }
+
+  static async removeEnrollment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const teamId = req.params.id;
+      const entryId = req.params.entryId;
+      const existing = await (prisma as any).competitionTeam.findFirst({ where: { id: entryId, teamId } });
+      if (!existing) return res.status(404).json({ success: false, error: { message: 'Enrollment not found' }, timestamp: new Date().toISOString() });
+      await (prisma as any).competitionTeam.delete({ where: { id: entryId } });
+      invalidateStandingsCache(existing.competitionId);
+      ok(res, { id: entryId }, 'Enrollment removed');
     } catch (e) { next(e); }
   }
 }

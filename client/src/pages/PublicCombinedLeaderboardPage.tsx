@@ -10,7 +10,9 @@ export const PublicCombinedLeaderboardPage: React.FC = () => {
   const [division, setDivision] = useState(sp.get('division') || '');
   const compQ = useQuery({ queryKey: ['pub-comp', competitionId], queryFn: () => publicApi.competition(competitionId), enabled: !!competitionId });
   const divQ = useQuery({ queryKey: ['pub-div', competitionId], queryFn: () => publicApi.divisions(competitionId), enabled: !!competitionId });
-  const dataQ = useQuery({ queryKey: ['pub-combined', competitionId, division], queryFn: () => publicApi.combined(competitionId, { division: division || undefined }), enabled: !!competitionId, refetchInterval: 30000 });
+  const divisions = (divQ.data || []).map((d: any) => typeof d === 'string' ? { id: d, name: d } : d);
+  const selectedDiv = divisions.find((d: any) => d.id === division || d.name === division);
+  const dataQ = useQuery({ queryKey: ['pub-combined', competitionId, division], queryFn: () => publicApi.combined(competitionId, { divisionId: selectedDiv?.id, division: selectedDiv?.name }), enabled: !!competitionId, refetchInterval: 30000 });
   const standings = dataQ.data?.standings?.rows || [];
   const leaders = dataQ.data?.leaders || {};
   const labels: any = { points: 'Top Scorers', aces: 'Aces', blocks: 'Blocks', kills: 'Kills' };
@@ -19,7 +21,7 @@ export const PublicCombinedLeaderboardPage: React.FC = () => {
     <div className={embed ? 'bg-[#0b1220] text-white p-3' : 'min-h-screen bg-[#0b1220] text-white p-4 md:p-8'}>
       <div className={embed ? '' : 'max-w-7xl mx-auto'}>
         {!embed && <div className="mb-6"><div className="text-sm text-white/60 uppercase tracking-wider">Season Summary</div><h1 className="text-3xl font-bold">{compQ.data?.name || 'Competition'}</h1></div>}
-        <div className="mb-4"><select className="bg-white/10 border border-white/20 rounded px-3 py-2" value={division} onChange={e => setDivision(e.target.value)}><option value="">All divisions</option>{(divQ.data || []).map((d: string) => <option key={d} value={d}>{d}</option>)}</select></div>
+        <div className="mb-4"><select className="bg-white/10 border border-white/20 rounded px-3 py-2" value={division} onChange={e => setDivision(e.target.value)}><option value="">All divisions</option>{divisions.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <div className="bg-white/5 rounded-xl border border-white/10 overflow-auto">
             <div className="px-4 py-3 font-semibold border-b border-white/10">Standings</div>

@@ -175,7 +175,8 @@ function playedSets(match: AnyMatch) {
 }
 
 function getPlayers(team: any): any[] {
-  const list = [...(Array.isArray(team?.lineup) ? team.lineup : []), ...(Array.isArray(team?.bench) ? team.bench : [])];
+  const onCourt = Array.isArray(team?.onCourt) ? team.onCourt : (Array.isArray(team?.lineup) ? team.lineup : []);
+  const list = [...onCourt, ...(Array.isArray(team?.bench) ? team.bench : [])];
   const seen = new Set<string>();
   return list.filter((p) => p && (p.name || p.jerseyNumber != null || p.id)).filter((p) => { const k = String(p.id || p.jerseyNumber || p.name); if (seen.has(k)) return false; seen.add(k); return true; });
 }
@@ -371,7 +372,7 @@ const PlayerChip: React.FC<{ p: any; side: 'A'|'B'; showPos?: boolean; delay?: n
 
 export const LineupsScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
   const sideBlock = (side: 'A'|'B', delayBase: number) => {
-    const t = match?.teams?.[side]; const lineup = (Array.isArray(t?.lineup) ? t.lineup : []).slice(0,6);
+    const t = match?.teams?.[side]; const lineup = (Array.isArray((t as any)?.onCourt) ? (t as any).onCourt : (Array.isArray(t?.lineup) ? t.lineup : [])).slice(0,6);
     if (!lineup.length) return null;
     const color = side === 'A' ? 'var(--team-a)' : 'var(--team-b)';
     return (
@@ -907,16 +908,9 @@ export const PlayerActionLowerThird: React.FC<{ match: AnyMatch; scene?: AnyScen
   const aSets = num(match?.teams?.A?.sets);
   const bSets = num(match?.teams?.B?.sets);
   const color = side === 'A' ? 'var(--team-a)' : side === 'B' ? 'var(--team-b)' : '#f59e0b';
-  const tcolor = side === 'A' ? 'var(--team-a-text)' : side === 'B' ? 'var(--team-b-text)' : '#111827';
   return (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', fontFamily: '"Barlow Condensed", Inter, sans-serif' }}>
-      <motion.div
-        initial={{ opacity: 0, y: 40 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: 30 }}
-        transition={{ duration: 0.28, ease: EASE }}
-        style={{ position: 'absolute', left: 96, right: 96, bottom: 72, display: 'flex', justifyContent: 'center' }}
-      >
+      <motion.div initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 30 }} transition={{ duration: 0.28, ease: EASE }} style={{ position: 'absolute', left: 96, right: 96, bottom: 72, display: 'flex', justifyContent: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'stretch', background: 'rgba(8,12,20,0.94)', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 12px 40px rgba(0,0,0,0.45)', minWidth: 760, maxWidth: 1320 }}>
           <div style={{ width: 10, background: color }} />
           {photo ? <img src={photo} alt="" style={{ width: 112, height: 112, objectFit: 'cover', background: '#111827' }} /> : <div style={{ width: 112, height: 112, background: 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 42, fontWeight: 800, color }}>{jersey != null ? `#${jersey}` : '•'}</div>}
@@ -935,9 +929,61 @@ export const PlayerActionLowerThird: React.FC<{ match: AnyMatch; scene?: AnyScen
   );
 };
 
+export const SubstitutionGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+  const p = payload ?? scene?.payload ?? {};
+  const side = p.team === 'A' || p.team === 'B' ? p.team : (p.side === 'A' || p.side === 'B' ? p.side : null);
+  const team: any = side ? (match?.teams as any)?.[side] : null;
+  const color = side === 'A' ? 'var(--team-a)' : side === 'B' ? 'var(--team-b)' : '#f59e0b';
+  const items = Array.isArray(p.items) && p.items.length ? p.items : [{ out: p.out, in: p.in, playerOutId: p.playerOutId, playerInId: p.playerInId }];
+  const resolveP = (ref: any, id?: string) => {
+    if (ref && typeof ref === 'object') return ref;
+    const pool = [...(team?.onCourt || team?.lineup || []), ...(team?.bench || [])];
+    return pool.find((x: any) => String(x?.id || x?.playerId) === String(id || ref?.id || ref)) || ref || {};
+  };
+  const rows = items.slice(0, 2).map((it: any) => ({ out: resolveP(it.out, it.playerOutId), in: resolveP(it.in, it.playerInId) }));
+  const subsUsed = p.subsUsed ?? team?.substitutionsUsed ?? team?.subsUsed ?? 0;
+  const subsLimit = p.subsLimit ?? team?.substitutionsPerSet ?? team?.subsLimit ?? 6;
+  const label = p.variant === 'libero' ? (p.direction === 'out' ? 'LIBERO OUT' : 'LIBERO IN') : 'SUBSTITUTION';
+  const photo = (pl: any) => asText(pl?.photoUrl || pl?.thumbUrl || pl?.photo);
+  return (
+    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', fontFamily: '"Barlow Condensed", Inter, sans-serif' }}>
+      <motion.div initial={{ opacity: 0, y: 50 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 30 }} transition={{ duration: 0.28, ease: EASE }} style={{ position: 'absolute', left: 80, right: 80, bottom: 64, display: 'flex', justifyContent: 'center' }}>
+        <div style={{ minWidth: 980, maxWidth: 1400, background: 'rgba(8,12,20,0.95)', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 12px 40px rgba(0,0,0,0.45)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 18px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ width: 8, height: 28, background: color }} />
+            {team?.logoUrl ? <img src={team.logoUrl} alt="" style={{ width: 34, height: 34, objectFit: 'contain' }} /> : null}
+            <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: '0.08em' }}>{asText(team?.shortName || team?.name || side || '')}</div>
+            <div style={{ fontSize: 22, color: '#9fb0c8', letterSpacing: '0.16em' }}>{label}</div>
+            <div style={{ marginLeft: 'auto', fontSize: 24, color: '#9fb0c8' }}>Sub {subsUsed}/{subsLimit}</div>
+          </div>
+          <div style={{ display: 'grid', gap: 8, padding: 14 }}>
+            {rows.map((r: any, i: number) => (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 1fr', gap: 10, alignItems: 'stretch' }}>
+                {[{ pl: r.out, dir: 'OUT', accent: '#ef4444', arrow: '▲' }, { pl: r.in, dir: 'IN', accent: '#22c55e', arrow: '▼' }].map((x: any, j: number) => (
+                  <React.Fragment key={j}>
+                    {j === 1 ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 34, color: '#9fb0c8' }}>→</div> : null}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', minWidth: 0 }}>
+                      <div style={{ width: 8, alignSelf: 'stretch', background: x.accent }} />
+                      {photo(x.pl) ? <img src={photo(x.pl) || undefined} alt="" style={{ width: 72, height: 72, objectFit: 'cover' }} /> : <div style={{ width: 72, height: 72, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 800, color: '#9fb0c8', background: 'rgba(255,255,255,0.04)' }}>#{x.pl?.jerseyNumber ?? '-'}</div>}
+                      <div style={{ minWidth: 0, padding: '8px 10px 8px 0' }}>
+                        <div style={{ fontSize: 18, color: x.accent, fontWeight: 800, letterSpacing: '0.12em' }}>{x.dir}</div>
+                        <div style={{ fontSize: 36, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><span style={{ color }}>#{x.pl?.jerseyNumber ?? '-'}</span> {asText(x.pl?.name) || 'Player'}</div>
+                      </div>
+                    </div>
+                  </React.Fragment>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  );
+};
+
 function teamRoster(match: AnyMatch, side: 'A' | 'B') {
   const t = match?.teams?.[side] || {};
-  const lineup = Array.isArray(t.lineup) ? t.lineup : [];
+  const lineup = Array.isArray((t as any).onCourt) ? (t as any).onCourt : (Array.isArray(t.lineup) ? t.lineup : []);
   const bench = Array.isArray(t.bench) ? t.bench : [];
   const seen = new Set<string>();
   return [...lineup, ...bench].filter((p: any) => p && (p.id || p.name || p.jerseyNumber != null)).filter((p: any) => {
@@ -1014,6 +1060,7 @@ export const TeamSquadProfiles: React.FC<{ match: AnyMatch; scene?: AnyScene; pa
                   {pl.isCaptain ? <span style={{ padding: '2px 8px', border: '1px solid rgba(255,209,102,0.5)', color: '#ffd166' }}>CAPTAIN</span> : null}
                   {pl.isLibero ? <span style={{ padding: '2px 8px', border: '1px solid rgba(96,165,250,0.5)', color: '#93c5fd' }}>LIBERO</span> : null}
                   {pl.heightCm ? <span>{pl.heightCm} cm</span> : null}
+                  {pl.dateOfBirth ? (() => { const d = new Date(pl.dateOfBirth); if (Number.isNaN(d.getTime())) return null; const now = new Date(); let age = now.getFullYear() - d.getFullYear(); const m = now.getMonth() - d.getMonth(); if (m < 0 || (m === 0 && now.getDate() < d.getDate())) age--; return age >= 0 ? <span>{age} yrs</span> : null; })() : null}
                 </div>
               </div>
             </div>
@@ -1049,7 +1096,7 @@ export const TeamRosterGrid: React.FC<{ match: AnyMatch; scene?: AnyScene; paylo
               </SlantedPlate>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 30, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{asText(pl.name) || 'Player'}</div>
-                <div style={{ fontSize: 20, color: 'var(--broadcast-muted)', textTransform: 'uppercase' }}>{[asText(pl.position), pl.isCaptain ? 'Captain' : null, pl.isLibero ? 'Libero' : null].filter(Boolean).join(' • ')}</div>
+                <div style={{ fontSize: 20, color: 'var(--broadcast-muted)', textTransform: 'uppercase' }}>{[asText(pl.position), pl.isCaptain ? 'Captain' : null, pl.isLibero ? 'Libero' : null, pl.dateOfBirth ? (() => { const d=new Date(pl.dateOfBirth); if(Number.isNaN(d.getTime())) return null; const now=new Date(); let age=now.getFullYear()-d.getFullYear(); const mo=now.getMonth()-d.getMonth(); if(mo<0||(mo===0&&now.getDate()<d.getDate())) age--; return age>=0?`${age} yrs`:null; })() : null].filter(Boolean).join(' · ')}</div>
               </div>
             </div>
           </Fade>
@@ -1296,11 +1343,12 @@ export const LeaderboardGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene; p
     }
   }, [p.themeId, p.leaderboardTheme, p.themeConfig, competitionId]);
   useEffect(() => {
+    if (p.resolvedStandings) { setData(p.resolvedStandings); return; }
     if (!competitionId) return;
     let alive = true;
     fetch('/api/v1/public/competitions/' + encodeURIComponent(competitionId) + '/standings?division=' + encodeURIComponent(p.division || '')).then(r => r.json()).then(r => { if (alive) setData(r.data); }).catch(() => {});
     return () => { alive = false; };
-  }, [competitionId, p.division]);
+  }, [competitionId, p.division, JSON.stringify(p.resolvedStandings || null)]);
   const allRows = data?.rows || [];
   const cfgCols = (theme.columns?.length ? theme.columns : ['played','won','lost','matchPoints']).slice(0, 8);
   const fitAll = p.fitAll ?? theme.layout.fitAll;
@@ -1360,15 +1408,21 @@ export const LeaderboardGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene; p
 export const FixturesGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
   const p = payload || scene?.payload || {};
   const competitionId = p.competitionId || (match as any)?.competitionId;
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<any>(p.resolvedFixtures || null);
   useEffect(() => {
+    if (p.resolvedFixtures) { setData(p.resolvedFixtures); return; }
     if (!competitionId) return;
     let alive = true;
-    const today = new Date(); today.setHours(0,0,0,0);
-    const end = new Date(today); end.setDate(end.getDate()+1);
-    fetch('/api/v1/public/competitions/' + encodeURIComponent(competitionId) + '/fixtures?from=' + encodeURIComponent(today.toISOString()) + '&to=' + encodeURIComponent(end.toISOString())).then(r => r.json()).then(r => { if (alive) setData(r.data); }).catch(() => {});
+    const preset = String(p.preset || 'today').toLowerCase();
+    if (preset === 'results') {
+      fetch('/api/v1/public/competitions/' + encodeURIComponent(competitionId) + '/fixtures?status=COMPLETED&limit=' + encodeURIComponent(String(p.limit || 8))).then(r => r.json()).then(r => { if (alive) setData(r.data); }).catch(() => {});
+    } else {
+      const today = new Date(); today.setHours(0,0,0,0);
+      const end = new Date(today); end.setDate(end.getDate()+1);
+      fetch('/api/v1/public/competitions/' + encodeURIComponent(competitionId) + '/fixtures?from=' + encodeURIComponent(today.toISOString()) + '&to=' + encodeURIComponent(end.toISOString())).then(r => r.json()).then(r => { if (alive) setData(r.data); }).catch(() => {});
+    }
     return () => { alive = false; };
-  }, [competitionId]);
+  }, [competitionId, p.preset, p.limit, JSON.stringify(p.resolvedFixtures || null)]);
   const items = (data?.items || []).slice(0, p.limit || 8);
   return (
     <SceneShell>
@@ -1397,7 +1451,7 @@ export const PlayerLeadersGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene;
   const category = p.category || 'points';
   const theme = sanitizeLeaderboardThemeConfig(p.leaderboardTheme || p.themeConfig || undefined);
   const [data, setData] = useState<any>(null);
-  useEffect(() => { if (!competitionId) return; let alive=true; fetch('/api/v1/public/leaderboards/competition/' + encodeURIComponent(competitionId) + '/players?category=' + encodeURIComponent(category) + '&limit=' + encodeURIComponent(p.limit||20) + (p.division ? '&division='+encodeURIComponent(p.division):'')).then(r=>r.json()).then(r=>{ if(alive) setData(r.data); }).catch(()=>{}); return ()=>{alive=false}; }, [competitionId, category, p.division, p.limit]);
+  useEffect(() => { if (p.resolvedLeaders) { setData(p.resolvedLeaders); return; } if (!competitionId) return; let alive=true; fetch('/api/v1/public/leaderboards/competition/' + encodeURIComponent(competitionId) + '/players?category=' + encodeURIComponent(category) + '&limit=' + encodeURIComponent(p.limit||20) + (p.division ? '&division='+encodeURIComponent(p.division):'')).then(r=>r.json()).then(r=>{ if(alive) setData(r.data); }).catch(()=>{}); return ()=>{alive=false}; }, [competitionId, category, p.division, p.limit, JSON.stringify(p.resolvedLeaders || null)]);
   const allRows = data?.rows || [];
   const fitAll = p.fitAll ?? theme.layout.fitAll;
   const limit = fitAll ? Math.min(20, allRows.length || 20) : Math.max(4, Math.min(20, p.limit || theme.layout.rowsPerPage || 10));
@@ -1438,8 +1492,8 @@ export const PlayerLeadersGridGraphic: React.FC<{ match: AnyMatch; scene?: AnySc
   const p = payload || scene?.payload || {};
   const competitionId = p.competitionId || (match as any)?.competitionId;
   const cats: string[] = p.categories?.length ? p.categories : ['points','aces','blocks','kills'];
-  const [all, setAll] = useState<Record<string,any>>({});
-  useEffect(() => { if (!competitionId) return; let alive=true; Promise.all(cats.map(c=>fetch('/api/v1/public/leaderboards/competition/'+encodeURIComponent(competitionId)+'/players?category='+encodeURIComponent(c)+'&limit=5'+(p.division?'&division='+encodeURIComponent(p.division):'')).then(r=>r.json()).then(r=>[c,r.data]).catch(()=>[c,null]))).then(entries=>{ if(alive) setAll(Object.fromEntries(entries)); }); return ()=>{alive=false}; }, [competitionId, cats.join(','), p.division]);
+  const [all, setAll] = useState<Record<string,any>>(p.resolvedLeadersGrid || {});
+  useEffect(() => { if (p.resolvedLeadersGrid) { setAll(p.resolvedLeadersGrid); return; } if (!competitionId) return; let alive=true; Promise.all(cats.map(c=>fetch('/api/v1/public/leaderboards/competition/'+encodeURIComponent(competitionId)+'/players?category='+encodeURIComponent(c)+'&limit=5'+(p.division?'&division='+encodeURIComponent(p.division):'')).then(r=>r.json()).then(r=>[c,r.data]).catch(()=>[c,null]))).then(entries=>{ if(alive) setAll(Object.fromEntries(entries)); }); return ()=>{alive=false}; }, [competitionId, cats.join(','), p.division, JSON.stringify(p.resolvedLeadersGrid || null)]);
   const label: any = { points:'Top Scorers', kills:'Kills', aces:'Aces', blocks:'Blocks', digs:'Digs', assists:'Assists' };
   return <SceneShell><HeaderBand match={match} title="Player Leaders" subtitle={p.division||null} /><div style={{flex:1,padding:24,display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>{cats.slice(0,4).map((c,i)=><Fade key={c} delay={0.05+i*0.05}><div style={{background:'rgba(255,255,255,0.03)',border:'1px solid rgba(255,255,255,0.08)',padding:14}}><div style={{fontSize:28,fontWeight:800,color:'var(--broadcast-accent)',marginBottom:8}}>{label[c]||c}</div>{(all[c]?.rows||[]).slice(0,5).map((r:any,ri:number)=><div key={r.playerId||ri} style={{display:'grid',gridTemplateColumns:'30px 1fr 50px',gap:8,padding:'4px 0',fontSize:24,borderBottom:'1px solid rgba(255,255,255,0.06)'}}><span style={{color:'#9fb0c8'}}>{r.rank}</span><span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{r.name}</span><span style={{textAlign:'right',fontWeight:800}}>{Math.round((r.value||0)*10)/10}</span></div>)}</div></Fade>)}</div></SceneShell>;
 };
@@ -1447,8 +1501,8 @@ export const PlayerLeadersGridGraphic: React.FC<{ match: AnyMatch; scene?: AnySc
 export const LeaderboardCombinedGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
   const p = payload || scene?.payload || {};
   const competitionId = p.competitionId || (match as any)?.competitionId;
-  const [data, setData] = useState<any>(null);
-  useEffect(() => { if (!competitionId) return; let alive=true; fetch('/api/v1/public/leaderboards/competition/'+encodeURIComponent(competitionId)+'/combined'+(p.division?'?division='+encodeURIComponent(p.division):'')).then(r=>r.json()).then(r=>{ if(alive) setData(r.data); }).catch(()=>{}); return ()=>{alive=false}; }, [competitionId, p.division]);
+  const [data, setData] = useState<any>(p.resolvedCombined || null);
+  useEffect(() => { if (p.resolvedCombined) { setData(p.resolvedCombined); return; } if (!competitionId) return; let alive=true; fetch('/api/v1/public/leaderboards/competition/'+encodeURIComponent(competitionId)+'/combined'+(p.division?'?division='+encodeURIComponent(p.division):'')).then(r=>r.json()).then(r=>{ if(alive) setData(r.data); }).catch(()=>{}); return ()=>{alive=false}; }, [competitionId, p.division, JSON.stringify(p.resolvedCombined || null)]);
   const rows = (data?.standings?.rows||[]).slice(0,8);
   const leaders = data?.leaders || {};
   const label: any = { points:'Scorers', aces:'Aces', blocks:'Blocks', kills:'Kills' };
@@ -1457,6 +1511,137 @@ export const LeaderboardCombinedGraphic: React.FC<{ match: AnyMatch; scene?: Any
       <div><div style={{fontSize:28,fontWeight:800,marginBottom:8,color:'var(--broadcast-accent)'}}>Standings</div>{rows.map((r:any,i:number)=><div key={r.teamId||i} style={{display:'grid',gridTemplateColumns:'40px 1fr 50px 50px',gap:8,padding:'6px 0',borderBottom:'1px solid rgba(255,255,255,0.06)',fontSize:24}}><span>{r.rank}</span><span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{r.teamName}</span><span style={{color:'#9fb0c8'}}>{r.played}</span><span style={{fontWeight:800,textAlign:'right'}}>{r.matchPoints}</span></div>)}</div>
       <div style={{display:'grid',gap:12}}>{['points','aces','blocks','kills'].map(c=><div key={c}><div style={{fontSize:24,fontWeight:800,color:'var(--broadcast-accent)'}}>{label[c]}</div>{(leaders[c]?.rows||[]).slice(0,3).map((r:any,ri:number)=><div key={r.playerId||ri} style={{display:'grid',gridTemplateColumns:'24px 1fr 40px',fontSize:20,color:'#d6deea'}}><span>{r.rank}</span><span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{r.name}</span><span style={{textAlign:'right'}}>{Math.round(r.value||0)}</span></div>)}</div>)}</div>
     </div></SceneShell>;
+};
+
+export const PlayerTop10Graphic: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+  const p = payload || scene?.payload || {};
+  const competitionId = p.competitionId || (match as any)?.competitionId;
+  const award = p.mode === 'award' || !!p.award;
+  const matchId = p.matchId || (match as any)?.id;
+  const [data, setData] = useState<any>(null);
+  const [theme, setTheme] = useState(() => sanitizeLeaderboardThemeConfig(p.leaderboardTheme || p.themeConfig || undefined));
+  useEffect(() => { setTheme(sanitizeLeaderboardThemeConfig(p.leaderboardTheme || p.themeConfig || undefined)); }, [JSON.stringify(p.leaderboardTheme || p.themeConfig || null)]);
+  useEffect(() => {
+    if (p.leaderboardTheme || p.themeConfig) return;
+    const k = p.themeId
+      ? '/api/v1/public/leaderboards/themes/' + encodeURIComponent(p.themeId)
+      : competitionId ? '/api/v1/public/leaderboards/themes/resolve?competitionId=' + encodeURIComponent(competitionId) : null;
+    if (!k) return;
+    let alive = true;
+    fetch(k).then(r => r.json()).then(r => { if (alive && r?.data?.config) setTheme(sanitizeLeaderboardThemeConfig(r.data.config)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [p.themeId, p.leaderboardTheme, p.themeConfig, competitionId]);
+
+  useEffect(() => {
+    if (p.resolvedTop10) { setData(p.resolvedTop10); return; }
+    let alive = true;
+    if (award) {
+      if (!matchId) { setData(null); return () => { alive = false; }; }
+      fetch('/api/v1/public/leaderboards/match/' + encodeURIComponent(matchId) + '/player-of-the-match')
+        .then(r => r.json()).then(r => { if (alive) setData(r.data); }).catch(() => {});
+      return () => { alive = false; };
+    }
+    if (!competitionId) { setData(null); return () => { alive = false; }; }
+    const qs = new URLSearchParams({ category: 'performanceIndex', limit: String(Math.max(1, Math.min(10, p.limit || 10))) });
+    if (p.division) qs.set('division', String(p.division));
+    if (p.divisionId) qs.set('divisionId', String(p.divisionId));
+    if (p.position) qs.set('position', String(p.position));
+    if (p.minSets != null) qs.set('minSets', String(p.minSets));
+    if (p.provisional) qs.set('provisional', 'true');
+    fetch('/api/v1/public/leaderboards/competition/' + encodeURIComponent(competitionId) + '/players?' + qs.toString())
+      .then(r => r.json()).then(r => { if (alive) setData(r.data); }).catch(() => {});
+    return () => { alive = false; };
+  }, [award, matchId, competitionId, p.division, p.divisionId, p.position, p.minSets, p.provisional, p.limit, JSON.stringify(p.resolvedTop10 || null)]);
+
+  const allRows: any[] = award
+    ? (data?.player ? [data.player] : [])
+    : ((data?.rows as any[]) || []);
+  const paged = !award && (!!p.paged || p.mode === 'paged');
+  const perPage = paged ? Math.max(1, Math.min(10, Number(p.perPage) || 5)) : allRows.length;
+  const pageCount = Math.max(1, Math.ceil(allRows.length / Math.max(1, perPage)));
+  const initialPage = paged ? Math.max(0, Math.min(pageCount - 1, Number(p.page) || 0)) : 0;
+  const [page, setPage] = useState(initialPage);
+  useEffect(() => { setPage(initialPage); }, [initialPage, paged, perPage, allRows.length]);
+  useEffect(() => {
+    if (!paged || pageCount <= 1) return;
+    const dwellSec = Math.max(2, Number(p.dwellSeconds ?? p.pageDwellSec ?? theme.animation?.pageDwellSec ?? 8));
+    const t = window.setInterval(() => setPage((cur) => (cur + 1) % pageCount), dwellSec * 1000);
+    return () => window.clearInterval(t);
+  }, [paged, pageCount, p.dwellSeconds, p.pageDwellSec, theme.animation?.pageDwellSec]);
+  const rows = paged ? allRows.slice(page * perPage, page * perPage + perPage) : allRows;
+  const fitAll = p.fitAll !== false && (p.fitAll === true || theme.layout.fitAll || rows.length <= 5);
+  // Fit every row on one 1080p screen: reserve space for the header (~129),
+  // the column header (44) and the footer (~41), then divide what is left.
+  const verticalPad = theme.layout.safeArea ? 112 : 56;
+  const rowsArea = 1080 - verticalPad - 216;
+  const fitRowH = Math.floor((rowsArea - Math.max(0, rows.length - 1) * 8) / Math.max(1, rows.length));
+  const rowH = Math.max(46, Math.min(theme.layout.rowHeight || 70, fitAll ? fitRowH : 82));
+  const accent = theme.colors.accent;
+  const title = p.title || (award ? 'PLAYER OF THE MATCH' : 'TOP 10 PERFORMERS');
+  const subtitle = p.subtitle || (award
+    ? [data?.player?.teamName, (match as any)?.tournament].filter(Boolean).join(' • ')
+    : [data?.competitionName, p.division].filter(Boolean).join(' • ')) || null;
+  const arrow = (dir: string | null) => dir === 'up' ? '▲' : dir === 'down' ? '▼' : dir === 'flat' ? '■' : '';
+  const arrowColor = (dir: string | null) => dir === 'up' ? '#34d399' : dir === 'down' ? '#f87171' : '#94a3b8';
+  const formula = (data?.formula || []) as Array<{ label: string; weight: number; sign: number }>;
+  const formulaText = formula.length
+    ? formula.map(t => `${t.sign < 0 ? '−' : ''}${t.label}×${t.weight}`).join('  ')
+    : null;
+
+  return (
+    <div style={{ width: 1920, height: 1080, position: 'relative', overflow: 'hidden', background: theme.layout.backgroundMode === 'transparent' ? 'transparent' : theme.colors.background, color: theme.colors.text, fontFamily: theme.typography.fontFamily }}>
+      {theme.layout.backgroundMode === 'image' && theme.layout.backgroundImage && <img src={theme.layout.backgroundImage} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.35 }} />}
+      <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(1200px 620px at 22% 0%, ' + colorWithAlpha(accent, 0.16) + ', transparent 70%)' }} />
+      <div style={{ position: 'relative', zIndex: 1, height: '100%', display: 'flex', flexDirection: 'column', padding: theme.layout.safeArea ? 56 : 28 }}>
+        <Fade delay={0}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', borderBottom: `1px solid ${colorWithAlpha(accent, 0.35)}`, paddingBottom: 14, marginBottom: 18 }}>
+            <div>
+              <div style={{ fontSize: theme.typography.headerSize + 4, letterSpacing: '0.34em', color: accent, fontWeight: 800 }}>{award ? 'AWARD' : 'PERFORMANCE INDEX'}</div>
+              <div style={{ fontSize: theme.typography.titleSize, fontWeight: 900, fontStyle: 'italic', textTransform: theme.typography.uppercase ? 'uppercase' : 'none', lineHeight: 1.02 }}>{title}</div>
+              {subtitle && <div style={{ fontSize: Math.max(22, theme.typography.titleSize * 0.4), color: theme.colors.mutedText, marginTop: 4 }}>{subtitle}</div>}
+            </div>
+            {paged && <div style={{ fontSize: 24, color: theme.colors.mutedText, fontWeight: 700 }}>PAGE {page + 1}/{Math.max(1, Math.ceil(allRows.length / perPage))}</div>}
+          </div>
+        </Fade>
+        <div style={{ display: 'grid', gridTemplateColumns: '78px 64px minmax(0, 1fr) 92px 132px 132px 96px 74px', gap: 14, alignItems: 'center', padding: '10px 18px', background: theme.colors.headerBg, color: theme.colors.mutedText, fontSize: theme.typography.headerSize, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', borderLeft: `5px solid ${accent}` }}>
+          <div>#</div><div></div><div>Player</div><div>Team</div><div style={{ textAlign: 'right' }}>Index</div><div style={{ textAlign: 'right' }}>Index / Set</div><div style={{ textAlign: 'right' }}>MP</div><div style={{ textAlign: 'right' }}>Trend</div>
+        </div>
+        <div style={{ flex: 1, overflow: 'hidden', marginTop: 10 }}>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {rows.map((r: any, i: number) => {
+              const zone = theme.zones.find(z => r.rank <= z.toRank);
+              const bg = zone?.color || (r.rank === 1 ? theme.colors.leaderHighlight : (i % 2 ? theme.colors.rowAltBg : theme.colors.rowBg));
+              return (
+                <Fade key={r.playerId || i} delay={theme.animation.enabled ? Math.min(0.8, 0.04 + i * (theme.animation.staggerMs / 1000)) : 0}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '78px 64px minmax(0, 1fr) 92px 132px 132px 96px 74px', gap: 14, alignItems: 'center', minHeight: rowH, padding: '6px 18px', background: bg, borderLeft: `5px solid ${zone ? accent : 'transparent'}`, fontSize: theme.typography.rowSize }}>
+                    <div style={{ fontSize: theme.typography.rowSize + 8, fontWeight: 900, color: accent }}>{r.rank}</div>
+                    <PlayerPortrait player={r} size={Math.min(58, rowH - 14)} ringColor={accent} ringWidth={2} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, textTransform: theme.typography.uppercase ? 'uppercase' : 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.name || 'Unknown player'}</div>
+                      {r.position && <div style={{ fontSize: 16, color: theme.colors.mutedText, letterSpacing: '0.14em', fontWeight: 700 }}>{r.position}</div>}
+                    </div>
+                    <TeamLogo src={r.teamLogoUrl} name={r.teamName} shortName={r.teamShortName} color={accent} size={46} />
+                    <div style={{ textAlign: 'right', fontWeight: 900, color: accent, fontSize: theme.typography.rowSize + 4 }}>{Number(r.index || 0).toFixed(2)}</div>
+                    <div style={{ textAlign: 'right', fontWeight: 800 }}>{Number(r.indexPerSet ?? r.perSet ?? 0).toFixed(2)}</div>
+                    <div style={{ textAlign: 'right', color: theme.colors.mutedText, fontWeight: 700 }}>{r.matchesPlayed ?? 0}</div>
+                    <div title={r.trend != null ? `${r.trend > 0 ? '+' : ''}${r.trend}` : 'No previous round'} style={{ textAlign: 'right', color: arrowColor(r.trendDirection), fontWeight: 900, fontSize: 26 }}>{arrow(r.trendDirection)}</div>
+                  </div>
+                </Fade>
+              );
+            })}
+            {!rows.length && <div style={{ fontSize: 38, color: theme.colors.mutedText, padding: 28 }}>No performance data available.</div>}
+          </div>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 24, alignItems: 'center', paddingTop: 12, borderTop: `1px solid ${colorWithAlpha(accent, 0.25)}`, color: theme.colors.mutedText, fontSize: 17 }}>
+          <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{formulaText ? `Index = ${formulaText}` : 'Performance index'}</div>
+          <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexShrink: 0 }}>
+            {data?.coverage?.pct != null && <span style={{ color: data.lowCoverage ? '#fbbf24' : theme.colors.mutedText }}>Data coverage {data.coverage.pct}%</span>}
+            {theme.layout.sponsorText && <span>{theme.layout.sponsorText}</span>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 };
 
 export const SCENE_COMPONENTS: Record<string, React.FC<any>> = {
@@ -1495,6 +1680,8 @@ export const TEMPLATE_COMPONENTS: Record<string, React.FC<any>> = {
   TEAM_ROSTER_GRID: TeamRosterGrid,
   PLAYER_SPOTLIGHT: PlayerSpotlightGraphic,
   PLAYER_ACTION: PlayerActionLowerThird,
+  SUBSTITUTION: SubstitutionGraphic,
+  SERVER: PlayerActionLowerThird,
   PLAYER_LEADERBOARD: PlayerLeaderboardGraphic,
   TEAM_COMPARISON: TeamComparisonGraphic,
   MATCH_STATISTICS: MatchStatisticsGraphic,
@@ -1508,4 +1695,5 @@ export const TEMPLATE_COMPONENTS: Record<string, React.FC<any>> = {
   PLAYER_LEADERS: PlayerLeadersGraphic,
   PLAYER_LEADERS_GRID: PlayerLeadersGridGraphic,
   LEADERBOARD_COMBINED: LeaderboardCombinedGraphic,
+  PLAYER_TOP10: PlayerTop10Graphic,
 };

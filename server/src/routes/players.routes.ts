@@ -8,5 +8,6 @@ const scorer = requireRoles(['ADMIN','SCORER']);
 playersRouter.get('/', PlayersController.list);
 playersRouter.get('/:id', PlayersController.get);
 playersRouter.post('/', scorer, PlayersController.create);
+playersRouter.post('/import', scorer, PlayersController.import);
 playersRouter.put('/:id', scorer, PlayersController.update);
 playersRouter.delete('/:id', requireRoles(['ADMIN']), PlayersController.remove);

@@ -18,7 +18,7 @@ function previewMatch(scenario: string) {
     setHistory: [{ number: 1, scoreA: 25, scoreB: 20, winner: 'A' }, { number: 2, scoreA: 18, scoreB: 16, winner: null }],
     events: [], flags: { setPoint: null, matchPoint: null, setWon: null, matchWon: null, courtSwitchDue: false, isDecidingSet: false, technicalTimeoutDue: false },
     revision: 10, lastEvent: null,
-    rules: { bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, rallyScoring: true, timeoutsPerSet: 2, substitutionsPerSet: 6 },
+    rules: { bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, rallyScoring: true, timeoutsPerSet: 2, substitutionsPerSet: 6, confirmSetEnd: true, playAllSets: false, setsToPlay: 5, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}], tiebreakByTotalPoints: true },
   };
   const m = JSON.parse(JSON.stringify(base));
   switch (scenario) {
@@ -84,8 +84,8 @@ export const ScorebugPage: React.FC = () => {
   useEffect(() => { if (match) lastGood.current = match; }, [match]);
   const m = match || lastGood.current;
 
-  // State rules: no match → transparent; SCHEDULED/READY → scorebug only when
-  // the operator enabled "show pre-match"; LIVE/PAUSED/BETWEEN_SETS → show.
+  // State rules: no match â†’ transparent; SCHEDULED/READY â†’ scorebug only when
+  // the operator enabled "show pre-match"; LIVE/PAUSED/BETWEEN_SETS â†’ show.
   const status = String((useSampleData ? 'LIVE' : (m?.status || stream.resolvedStatus)) || '').toUpperCase();
   const isPreMatch = status === 'SCHEDULED' || status === 'READY';
   const isTerminal = status === 'COMPLETED' || status === 'FINISHED' || status === 'CANCELLED';

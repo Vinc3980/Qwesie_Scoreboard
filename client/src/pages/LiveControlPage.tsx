@@ -20,6 +20,7 @@ import { ScaledStage } from '../components/broadcast/ScaledStage.js';
 import { ScorebugOverlay } from '../components/broadcast/ScorebugOverlay.js';
 import { SCENE_COMPONENTS, TEMPLATE_COMPONENTS } from '../features/broadcast/templates.js';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { useAuth } from '../contexts/AuthContext.js';
 import OutputsPanel from '../components/outputs/OutputsPanel.js';
 import { CourtConflictDialog, getCourtConflict, type CourtConflict } from '../components/match/CourtConflictDialog.js';
 import { cn } from '../utils/cn.js';
@@ -35,15 +36,9 @@ type Cue = { template: string | null; payload?: Record<string, any>; duration?: 
 type TabKey = 'score' | 'graphics' | 'outputs';
 
 const ACTIONS = ['KILL','ACE','BLOCK','DIG','ASSIST','ATTACK ERROR','SERVICE ERROR','RECEPTION ERROR'] as const;
-const SCENE_BTNS: Array<{ scene: string; label: string; key?: string; cue: Cue }> = [
-  { scene: 'PLAY', label: 'PLAY', key: '1', cue: { template: null, payload: {}, duration: null, autoReturn: false } },
-  { scene: 'MATCH_STATS', label: 'STATS', key: '2', cue: { template: 'MATCH_STATISTICS', payload: {}, duration: null, autoReturn: false } },
-  { scene: 'LINEUPS', label: 'LINEUPS', key: '3', cue: { template: 'STARTING_LINEUP', payload: {}, duration: null, autoReturn: false } },
-  { scene: 'HEAD_TO_HEAD', label: 'H2H', key: '4', cue: { template: 'TEAM_COMPARISON', payload: {}, duration: null, autoReturn: false } },
-  { scene: 'PLAYER_SPOTLIGHT', label: 'SPOTLIGHT', key: '5', cue: { template: 'PLAYER_SPOTLIGHT', payload: {}, duration: null, autoReturn: false } },
-  { scene: 'FINAL', label: 'FINAL', key: '6', cue: { template: 'FINAL_MATCH_RESULT', payload: {}, duration: null, autoReturn: false } },
-  { scene: 'BREAK_SLATE', label: 'SLATE', key: '7', cue: { template: 'MATCH_INTRO', payload: {}, duration: null, autoReturn: false } },
-];
+import { CUE_BOARD, resolveCue, cueDisabledReason, type CueDef } from '../features/broadcast/cueBoard.js';
+const SCENE_BTNS = CUE_BOARD.filter(c => c.key); // backward compat for hotkeys 1-7
+
 const TEMPLATE_TO_SCENE: Record<string, string> = {
   MATCH_INTRO: 'BREAK_SLATE', TEAM_INTRO: 'LINEUPS', STARTING_LINEUP: 'LINEUPS', STARTING_SIX_COURT: 'LINEUPS', TEAM_SQUAD_PROFILES: 'LINEUPS', TEAM_ROSTER_GRID: 'LINEUPS', PLAYER_SPOTLIGHT: 'PLAYER_SPOTLIGHT', TEAM_COMPARISON: 'HEAD_TO_HEAD', MATCH_STATISTICS: 'MATCH_STATS', SET_RESULT: 'SET_BREAK', MATCH_MOMENTUM: 'MATCH_MOMENTUM', TOP_PERFORMERS: 'PLAYER_SPOTLIGHT', FINAL_MATCH_RESULT: 'FINAL', SET_ANALYSIS: 'SET_BREAK', PLAYER_LEADERBOARD: 'PLAYER_SPOTLIGHT', LEADERBOARD: 'MATCH_STATS', FIXTURES: 'BREAK_SLATE', PLAYER_LEADERS: 'PLAYER_SPOTLIGHT', PLAYER_LEADERS_GRID: 'MATCH_STATS', LEADERBOARD_COMBINED: 'MATCH_STATS',
 };
@@ -153,7 +148,7 @@ const MonitorView: React.FC<{ match: any; scene: any; label: string; onAir?: boo
       </div>
       <div className={cn('relative w-full rounded-md overflow-hidden border bg-black', onAir ? 'border-danger/60 shadow-[0_0_0_1px_rgba(239,68,68,0.2)]' : 'border-border')} style={{ aspectRatio: '16 / 9' }}>
         {match ? (
-          <ScaledStage fit="container" match={match} hideCursor={false} bg="checker">
+          <ScaledStage fit="container" match={match} brand={(s as any)?.brand} hideCursor={false} bg="checker">
             <div style={{ width: 1920, height: 1080, position: 'relative', background: 'transparent' }}>
               <AnimatePresence mode="wait">
                 {showGraphic && C ? (
@@ -162,7 +157,7 @@ const MonitorView: React.FC<{ match: any; scene: any; label: string; onAir?: boo
                   </motion.div>
                 ) : <motion.div key="clear" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} style={{ position: 'absolute', inset: 0 }} />}
               </AnimatePresence>
-              <ScorebugOverlay match={match} settings={scorebugSettings} status={String(match.status || '').toUpperCase()} forceShow={true} />
+              <ScorebugOverlay match={match} settings={scorebugSettings} status={String(match.status || '').toUpperCase()} forceShow={true} brand={(s as any)?.brand} />
             </div>
           </ScaledStage>
         ) : (
@@ -199,6 +194,7 @@ export const LiveControlPage: React.FC = () => {
   const setTab = (t: TabKey) => { const n = new URLSearchParams(search); n.set('tab', t); setSearch(n, { replace: true }); };
 
   const notify = useNotification();
+  const { user } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { match, isLoading, isError, error, pendingCount } = useMatch(id);
@@ -208,9 +204,7 @@ export const LiveControlPage: React.FC = () => {
   const [conn, setConn] = useState<Conn>(socket.connected ? 'CONNECTED' : 'OFFLINE');
   const [selectedPlayer, setSelectedPlayer] = useState<{ side: TeamKey; playerId: string } | null>(null);
   const selectionTimer = useRef<number | null>(null);
-  const [pendingAttribution, setPendingAttribution] = useState<{ clientEventId: string; team: TeamKey; action: string; eventId?: string | null; suggestedPlayerId?: string | null; expiresAt: number } | null>(null);
-  const attributionTimer = useRef<number | null>(null);
-  const ATTRIBUTION_WINDOW_MS = Number((import.meta as any).env?.VITE_ATTRIBUTION_WINDOW_MS || 6000);
+  const [pendingAttribution, setPendingAttribution] = useState<{ clientEventId: string; team: TeamKey; action: string; eventId?: string | null; suggestedPlayerId?: string | null } | null>(null);
   const [pendingMap, setPendingMap] = useState<Record<string, PendingState>>({});
   const [helpOpen, setHelpOpen] = useState(false);
   const [breakView, setBreakView] = useState(false);
@@ -219,6 +213,10 @@ export const LiveControlPage: React.FC = () => {
   const [autoSeq, setAutoSeq] = useState<{ active: boolean; phase: 'result' | 'break' | null; setNumber: number | null; hold: boolean; secondsLeft: number }>({ active: false, phase: null, setNumber: null, hold: false, secondsLeft: 0 });
   const autoSeqTimerRef = useRef<any>(null);
   const autoSeqCancelledRef = useRef(false);
+  const [autoStartSecondsLeft, setAutoStartSecondsLeft] = useState<number | null>(null);
+  const [setEndUndoToast, setSetEndUndoToast] = useState<{ setNumber: number; until: number } | null>(null);
+  const [setMenuSet, setSetMenuSet] = useState<number | null>(null);
+  const [correctTarget, setCorrectTarget] = useState<{ setNumber: number; homePoints: number; awayPoints: number; reason: string; overrideRules: boolean } | null>(null);
   const [startSetOpen, setStartSetOpen] = useState(false);
   const [startSetServing, setStartSetServing] = useState<TeamKey>('A');
   const [endSetEarlyOpen, setEndSetEarlyOpen] = useState(false);
@@ -229,7 +227,7 @@ export const LiveControlPage: React.FC = () => {
   const [confirm, setConfirm] = useState<null | { type: 'finish'; label: string }>(null);
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [scorebugThemes, setScorebugThemes] = useState<any[]>([]);
-  const [subForm, setSubForm] = useState<{ side: TeamKey; outId: string; inId: string }>({ side: 'A', outId: '', inId: '' });
+  const [subForm, setSubForm] = useState<{ side: TeamKey; mode: 'sub' | 'libero'; outId: string; inId: string; queue: Array<{ outId: string; inId: string }> }>({ side: 'A', mode: 'sub', outId: '', inId: '', queue: [] });
   const [clients, setClients] = useState<{ scorebug: number; graphics: number } | null>(null);
   const [courtOnAir, setCourtOnAirState] = useState<any>(null);
   const [conflict, setConflict] = useState<{ court: string; conflict: CourtConflict; retry?: () => Promise<void> } | null>(null);
@@ -241,6 +239,26 @@ export const LiveControlPage: React.FC = () => {
   const [graphicsMode, setGraphicsMode] = useState<'direct' | 'preview_take'>(() => {
     try { return (localStorage.getItem('qwesie.graphicsMode') as any) === 'preview_take' ? 'preview_take' : 'direct'; } catch { return 'direct'; }
   });
+  const [pinMonitors, setPinMonitors] = useState<boolean>(() => { try { return localStorage.getItem('qwesie.pinMonitors') === '1'; } catch { return false; } });
+  const [cueGroup, setCueGroup] = useState<string>('Match');
+  const [cueSearch, setCueSearch] = useState('');
+  const [leaderCategory, setLeaderCategory] = useState('kills');
+  const competitionKey = String((match as any)?.competitionId || 'none');
+  const cueLayoutKey = `qwesie.cueLayout.${competitionKey}`;
+  const [cueLayout, setCueLayout] = useState<{ favorites: string[]; recents: string[]; pinned: string[]; order: string[]; settings: Record<string, any> }>(() => {
+    try { const raw = JSON.parse(localStorage.getItem(cueLayoutKey) || 'null'); if (raw && typeof raw === 'object') return { favorites: raw.favorites || [], recents: raw.recents || [], pinned: raw.pinned || [], order: raw.order || [], settings: raw.settings || {} }; } catch {}
+    try { return { favorites: JSON.parse(localStorage.getItem('qwesie.cueFavorites') || '[]'), recents: JSON.parse(localStorage.getItem('qwesie.cueRecents') || '[]'), pinned: [], order: [], settings: {} }; } catch {}
+    return { favorites: [], recents: [], pinned: [], order: [], settings: {} };
+  });
+  useEffect(() => { try { localStorage.setItem(cueLayoutKey, JSON.stringify(cueLayout)); } catch {} }, [cueLayoutKey, cueLayout]);
+  const cueFavorites = cueLayout.favorites;
+  const cueRecents = cueLayout.recents;
+  const setCueFavorites = (up: any) => setCueLayout(prev => ({ ...prev, favorites: typeof up === 'function' ? up(prev.favorites) : up }));
+  const setCueRecents = (up: any) => setCueLayout(prev => ({ ...prev, recents: typeof up === 'function' ? up(prev.recents) : up }));
+  useEffect(() => {
+    try { const raw = JSON.parse(localStorage.getItem(cueLayoutKey) || 'null'); if (raw && typeof raw === 'object') setCueLayout({ favorites: raw.favorites || [], recents: raw.recents || [], pinned: raw.pinned || [], order: raw.order || [], settings: raw.settings || {} }); else setCueLayout({ favorites: [], recents: [], pinned: [], order: [], settings: {} }); } catch { setCueLayout({ favorites: [], recents: [], pinned: [], order: [], settings: {} }); }
+  }, [cueLayoutKey]);
+  const [cueSettingsOpen, setCueSettingsOpen] = useState<string | null>(null);
   const [breakType, setBreakType] = useState<string>('TEAM_A_TIMEOUT');
   const [breakDuration, setBreakDuration] = useState<string>('30');
   const [graphicDuration, setGraphicDuration] = useState<string>('0');
@@ -460,15 +478,17 @@ export const LiveControlPage: React.FC = () => {
   const setStarted = match?.status === 'LIVE' || match?.status === 'PAUSED' || match?.status === 'SUSPENDED';
   const scoringLocked = !match || match.status !== 'LIVE' || setPendingEnd;
   const clearAttributionWindow = useCallback(() => {
-    if (attributionTimer.current) { window.clearTimeout(attributionTimer.current); attributionTimer.current = null; }
     setPendingAttribution(null);
   }, []);
 
   const startAttributionWindow = useCallback((clientEventId: string, team: TeamKey, action: string, eventId?: string | null, suggestedPlayerId?: string | null) => {
-    if (attributionTimer.current) window.clearTimeout(attributionTimer.current);
-    setPendingAttribution({ clientEventId, team, action, eventId: eventId || null, suggestedPlayerId: suggestedPlayerId || null, expiresAt: Date.now() + ATTRIBUTION_WINDOW_MS });
-    attributionTimer.current = window.setTimeout(() => { setPendingAttribution(null); attributionTimer.current = null; }, ATTRIBUTION_WINDOW_MS) as any;
-  }, [ATTRIBUTION_WINDOW_MS]);
+    setPendingAttribution({ clientEventId, team, action, eventId: eventId || null, suggestedPlayerId: suggestedPlayerId || null });
+  }, []);
+
+  useEffect(() => {
+    if (!match) return;
+    if (match.status === 'COMPLETED' || match.status === 'CANCELLED' || !!match?.flags?.pendingEnd) clearAttributionWindow();
+  }, [match?.status, match?.flags?.pendingEnd, clearAttributionWindow]);
 
   const pushAttributionOnAir = useCallback(async (team: TeamKey, playerId: string, action: string, force = false) => {
     if (!matchId || !match) return;
@@ -516,16 +536,24 @@ export const LiveControlPage: React.FC = () => {
     }
   }, [matchId, pendingAttribution, match?.events, qc, clearAttributionWindow, notify, pushAttributionOnAir]);
 
-  const onPoint = (team: TeamKey) => { if (scoringLocked) return; if (!sameTap(`pt-${team}`)) return; const clientEventId = uuid(); setSelectedPlayer(null); startAttributionWindow(clientEventId, team, 'POINT'); void send(makeOp({ kind: 'point', key: `pt-${team}`, team, clientEventId })); };
+  const onPoint = (team: TeamKey) => {
+    if (scoringLocked) return;
+    const liberoServeAlert = ((match as any)?.alerts || []).find((a: any) => a?.type === 'LIBERO_SERVE' && a?.team === (match?.server));
+    if (liberoServeAlert && !match?.rules?.liberoMayServe) { notify.error('Libero is in serving position (P1) and cannot serve. Swap back first.'); return; }
+    if (!sameTap(`pt-${team}`)) return;
+    const clientEventId = uuid(); setSelectedPlayer(null); startAttributionWindow(clientEventId, team, 'POINT'); void send(makeOp({ kind: 'point', key: `pt-${team}`, team, clientEventId }));
+  };
   const onAction = (team: TeamKey, action: string) => {
     if (scoringLocked) return;
     const upper = String(action).toUpperCase();
     let playerId = selectedPlayer?.side === team ? selectedPlayer.playerId : undefined;
-    // Aces suggest the server (P1 = rotation position 1)
+    // Aces suggest the current server (live P1)
     let suggestedPlayerId: string | undefined;
     if (!playerId && upper === 'ACE') {
-      const p1 = match?.teams?.[team]?.lineup?.[0];
-      if (p1?.id) suggestedPlayerId = String(p1.id);
+      const t: any = match?.teams?.[team];
+      const p1 = (Array.isArray(t?.onCourt) ? t.onCourt[0] : null) || t?.lineup?.[0];
+      const sid = t?.servingPlayerId || p1?.playerId || p1?.id;
+      if (sid) suggestedPlayerId = String(sid);
     }
     if (!playerId && upper === 'BLOCK') {
       // Blocks allow choosing the blocker - leave unattributed for quick pick
@@ -552,7 +580,14 @@ export const LiveControlPage: React.FC = () => {
   };
   const onTimeout = (team: TeamKey) => { if (!match || match.status !== 'LIVE' || setPendingEnd) return; if (!sameTap(`to-${team}`)) return; void send(makeOp({ kind: 'timeout', key: `to-${team}`, team, clientEventId: uuid() })); };
   const lastUndoLabel = useMemo(() => describeUndo((match?.events || [])[0], match), [match]);
-  const onUndo = (clientEventId?: string) => { if (!sameTap(`undo-${clientEventId||'last'}`)) return; void send(makeOp({ kind: 'undo', key: 'undo', clientEventId: clientEventId || uuid() })); };
+  const onUndo = (clientEventId?: string) => {
+    if (!sameTap(`undo-${clientEventId||'last'}`)) return;
+    const activeTemplate = String((scene as any)?.activeTemplate || '').toUpperCase();
+    clearAttributionWindow();
+    void send(makeOp({ kind: 'undo', key: 'undo', clientEventId: clientEventId || uuid() })).then(() => {
+      if (activeTemplate === 'SUBSTITUTION') void clearProgram();
+    });
+  };
 
   const loadPreview = useCallback(async (cue: Cue) => {
     if (!matchId) return;
@@ -604,6 +639,24 @@ export const LiveControlPage: React.FC = () => {
   const setCanEnd = Math.max(curA, curB) >= targetPoints && Math.abs(curA - curB) >= minDiff;
   const setWinnerSide: TeamKey | null = !setCanEnd ? null : (curA > curB ? 'A' : 'B');
   const pendingEndFlag = !!match?.flags?.pendingEnd;
+  const transitionMode = ((match?.rules as any)?.setTransitionMode || ((match?.rules as any)?.confirmSetEnd === false ? 'FULL_AUTO' : 'MANUAL')) as 'CONFIRM_THEN_AUTO'|'FULL_AUTO'|'MANUAL';
+  const autoStart = (match as any)?.autoStart as { nextSetNumber?: number|null; startsAt?: string|null; held?: boolean; enabled?: boolean } | null;
+
+  useEffect(() => {
+    const startsAt = autoStart?.startsAt ? new Date(autoStart.startsAt).getTime() : null;
+    if (!startsAt || autoStart?.held || match?.status !== 'BETWEEN_SETS') { setAutoStartSecondsLeft(null); return; }
+    const tick = () => setAutoStartSecondsLeft(Math.max(0, Math.ceil((startsAt - Date.now()) / 1000)));
+    tick();
+    const t = setInterval(tick, 500);
+    return () => clearInterval(t);
+  }, [autoStart?.startsAt, autoStart?.held, match?.status]);
+
+  useEffect(() => {
+    if (!setEndUndoToast) return;
+    const ms = Math.max(0, setEndUndoToast.until - Date.now());
+    const t = setTimeout(() => setSetEndUndoToast(null), ms + 50);
+    return () => clearTimeout(t);
+  }, [setEndUndoToast]);
 
   const clearAutoSeqTimer = useCallback(() => { if (autoSeqTimerRef.current) { clearTimeout(autoSeqTimerRef.current); autoSeqTimerRef.current = null; } }, []);
 
@@ -722,12 +775,42 @@ export const LiveControlPage: React.FC = () => {
         try { await broadcastApi.setScene(matchId, { lock: true }); } catch {}
       }
       await send(makeOp({ kind:'endSet', key, clientEventId: uuid(), payload: { force: !!opts?.force, reason: opts?.reason } }));
+      setSetEndUndoToast({ setNumber: endingSet, until: Date.now() + 10_000 });
       setSetSummarySet(endingSet);
       setBreakView(true);
       if (settings.match.autoSequenceAfterSetEnd !== false) void runAutoSequenceAfterSetEnd(endingSet);
     } catch {
       if (settings.match.autoSequenceAfterSetEnd !== false) { try { await broadcastApi.setScene(matchId, { lock: false }); } catch {} }
     }
+  };
+
+  const onHoldNextSet = async () => { if (!matchId) return; try { const r = await matchApi.holdNextSetAutoStart(matchId); if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state); } catch(e:any){ notify.error(e?.message || 'Failed to hold auto-start'); } };
+  const onResumeNextSet = async () => { if (!matchId) return; try { const r = await matchApi.resumeNextSetAutoStart(matchId); if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state); } catch(e:any){ notify.error(e?.message || 'Failed to resume auto-start'); } };
+  const onStartNextSetNow = async () => { if (!matchId) return; try { const r = await matchApi.startNextSetNow(matchId); if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state); setBreakView(false); } catch(e:any){ notify.error(e?.message || 'Failed to start next set'); } };
+  const onReopenSet = async (setNumber: number) => {
+    if (!matchId) return;
+    const isAdmin = String((user as any)?.role || '').toUpperCase() === 'ADMIN';
+    const lastCompleted = [...(match?.setHistory || [])].filter((s:any)=>s.winner).slice(-1)[0]?.number;
+    if (setNumber !== lastCompleted && !isAdmin) { notify.error('Only ADMIN can reopen an earlier set'); return; }
+    const laterStarted = (match?.setHistory || []).some((s:any)=>s.number > setNumber && ((s.scoreA||0)+(s.scoreB||0)>0 || s.winner));
+    let confirmDiscardNextSet = false;
+    if (laterStarted) {
+      if (!isAdmin) { notify.error('Later set has started; ADMIN confirmation required'); return; }
+      confirmDiscardNextSet = window.confirm(`Reopen Set ${setNumber}? This will discard later set data. Continue?`);
+      if (!confirmDiscardNextSet) return;
+    } else {
+      if (!window.confirm(`Reopen Set ${setNumber}? Match/set state will be recomputed.`)) return;
+    }
+    try { const r = await matchApi.reopenSet(matchId, setNumber, { confirmDiscardNextSet }); if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state); notify.success(`Set ${setNumber} reopened`); setBreakView(false); } catch(e:any){ notify.error(e?.message || 'Failed to reopen set'); }
+  };
+  const onCorrectSetScore = async () => {
+    if (!matchId || !correctTarget) return;
+    try {
+      const r = await matchApi.correctSetScore(matchId, correctTarget.setNumber, { homePoints: Number(correctTarget.homePoints), awayPoints: Number(correctTarget.awayPoints), reason: correctTarget.reason, overrideRules: !!correctTarget.overrideRules });
+      if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state);
+      notify.success(`Set ${correctTarget.setNumber} corrected`);
+      setCorrectTarget(null);
+    } catch(e:any){ notify.error(e?.message || 'Failed to correct set score'); }
   };
   const onResumeMatch = async () => {
     if (!matchId) return;
@@ -828,7 +911,7 @@ export const LiveControlPage: React.FC = () => {
       if (k === 'z') onUndo();
       if (k === 'e') { if (setCanEnd || pendingEndFlag) void onEndSet(); else if (match?.status === 'LIVE') { setEndSetEarlyReason(''); setEndSetEarlyOpen(true); } }
       if (e.key >= '1' && e.key <= '7') {
-        if (tab === 'graphics') { const btn = SCENE_BTNS.find(b => b.key === e.key); if (btn) { e.preventDefault(); void loadPreview(btn.cue); } }
+        if (tab === 'graphics') { const btn = SCENE_BTNS.find((b: any) => b.key === e.key); if (btn) { e.preventDefault(); const ctx = { competitionId: (match as any)?.competitionId, divisionId: (match as any)?.divisionId, leaderCategory, team: 'A' }; void loadPreview(typeof btn.cue === 'function' ? (btn.cue as any)(ctx) : btn.cue); } }
         else {
           const idx = Number(e.key) - 1;
           const ctxSide = pendingAttribution?.team || selectedPlayer?.side || (match.server as TeamKey) || 'A';
@@ -894,7 +977,7 @@ export const LiveControlPage: React.FC = () => {
     const color = side === 'A' ? 'text-teamA' : 'text-teamB';
     const bg = side === 'A' ? 'bg-teamA hover:bg-teamA/90' : 'bg-teamB hover:bg-teamB/90';
     const border = side === 'A' ? 'border-teamA/30' : 'border-teamB/30';
-    const lineup = Array.isArray(team.lineup) ? team.lineup : [];
+    const lineup = Array.isArray((team as any).onCourt) ? (team as any).onCourt : (Array.isArray(team.lineup) ? team.lineup : []);
     const bench = Array.isArray(team.bench) ? team.bench : [];
     const pipsTotal = team.timeoutsPerSet ?? match.rules?.timeoutsPerSet ?? 2;
     const pipsLeft = Math.max(0, pipsTotal - (team.timeoutsUsed ?? 0));
@@ -916,9 +999,9 @@ export const LiveControlPage: React.FC = () => {
         </div>
         <div className="grid grid-cols-3 gap-1.5">
           {lineup.slice(0,6).map((p: any, idx: number) => {
-            const pid = String(p?.id || '');
+            const pid = String(p?.id || p?.playerId || '');
             const sel = selectedPlayer?.side===side && selectedPlayer.playerId===pid;
-            const serving = match.server===side && team.serverPosition === (idx + 1);
+            const serving = !!p?.isServer || (match.server===side && (team.serverPosition === (idx + 1) || (String((team as any).servingPlayerId || '') && String((team as any).servingPlayerId) === pid)));
             const pendingForTeam = pendingAttribution?.team === side;
             return (
               <button key={pid || idx} onClick={() => {
@@ -944,7 +1027,7 @@ export const LiveControlPage: React.FC = () => {
           {lineup.length===0 && <div className="col-span-3 text-xs text-fg-subtle p-3 border border-dashed border-border rounded-lg">No on-court lineup data</div>}
         </div>
         <div className="flex items-center gap-2 flex-wrap text-[11px] text-fg-muted">
-          <Button size="sm" variant="outline" onClick={()=>{ setSubForm({ side, outId: lineup[0]?.id ? String(lineup[0].id) : '', inId: bench[0]?.id ? String(bench[0].id) : '' }); setSubOpen(true); }} disabled={!canPlay}><ArrowLeftRight className="w-3.5 h-3.5" />Sub/Libero</Button>
+          <Button size="sm" variant="outline" onClick={()=>{ const oc = lineup; const bn = bench; setSubForm({ side, mode:'sub', outId: oc[0]?.id ? String(oc[0].id) : '', inId: bn[0]?.id ? String(bn[0].id) : '', queue: [] }); setSubOpen(true); }} disabled={!canPlay}><ArrowLeftRight className="w-3.5 h-3.5" />Sub/Libero</Button>
           <span>Subs {subsUsed}/{subsPerSet}</span>
           <span className="ml-auto flex items-center gap-0.5">{Array.from({length:pipsTotal}).map((_,i)=><span key={i} className={cn('inline-block w-2.5 h-2.5 rounded-full', i < pipsLeft ? (side==='A'?'bg-teamA':'bg-teamB') : 'bg-border')} />)}</span>
         </div>
@@ -1043,26 +1126,105 @@ export const LiveControlPage: React.FC = () => {
 
   const renderSubsModal = () => {
     const side = subForm.side;
-    const team = match.teams[side];
-    const onCourt = team.lineup || [];
-    const bench = team.bench || [];
-    const canConfirm = !!subForm.outId && !!subForm.inId && subForm.outId !== subForm.inId && canPlay;
+    const team: any = match.teams[side];
+    const onCourt: any[] = Array.isArray(team.onCourt) ? team.onCourt : (Array.isArray(team.lineup) ? team.lineup : []);
+    const bench: any[] = Array.isArray(team.bench) ? team.bench : [];
+    const subsUsed = Number(team.substitutionsUsed ?? team.subsUsed ?? 0);
+    const subsLimit = Number(team.substitutionsPerSet ?? team.subsLimit ?? match.rules?.substitutionsPerSet ?? 6);
+    const pairing = String(match.rules?.substitutionPairing || 'lenient');
+    const alerts = ((match as any).alerts || []).filter((a: any) => a?.team === side);
+    const canConfirm = !!subForm.outId && !!subForm.inId && subForm.outId !== subForm.inId && canPlay && (subForm.mode === 'libero' || subsUsed + subForm.queue.length < subsLimit);
+    const playerBtn = (p: any, selected: boolean, kind: 'out' | 'in') => (
+      <button key={String(p.id || p.playerId)} onClick={() => setSubForm(f => kind === 'out' ? ({ ...f, outId: String(p.id || p.playerId) }) : ({ ...f, inId: String(p.id || p.playerId) }))} className={cn('w-full text-left px-3 py-2 rounded-lg border text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-focus min-h-[48px]', selected ? (kind === 'out' ? 'border-danger bg-danger/10 text-danger' : 'border-success bg-success/10 text-success') : 'border-border bg-surface-sunken text-fg hover:bg-surface-alt')}>
+        <div className="flex items-center gap-2">
+          {p.photoUrl ? <img src={p.photoUrl} alt="" className="w-8 h-8 rounded object-cover" /> : <div className="w-8 h-8 rounded bg-surface-alt text-xs font-bold flex items-center justify-center">#{p.jerseyNumber ?? '-'}</div>}
+          <div className="min-w-0"><div className="font-semibold truncate">#{p.jerseyNumber ?? '-'} {p.name || 'Player'}</div><div className="text-[11px] text-fg-muted">{p.position || (p.isLibero ? 'L' : '—')} {p.isLibero ? '• Libero' : ''}</div></div>
+        </div>
+      </button>
+    );
+    const confirmOne = async (outId: string, inId: string, mode: 'sub' | 'libero') => {
+      if (mode === 'libero') {
+        const res = await matchApi.liberoReplacement({ team: side, playerOutId: outId, playerInId: inId, clientEventId: uuid() } as any, matchId);
+        if ((res as any)?.state) matchStateStore.ingestState(matchId, (res as any).state);
+        return res;
+      }
+      const res = await matchApi.substitution({ team: side, playerOutId: outId, playerInId: inId, clientEventId: uuid() } as any, matchId);
+      if ((res as any)?.state) matchStateStore.ingestState(matchId, (res as any).state);
+      return res;
+    };
+    const preloadPhotos = async (urls: Array<string | null | undefined>) => {
+      await Promise.all(urls.filter(Boolean).map((u) => new Promise<void>((resolve) => { const img = new Image(); img.onload = () => resolve(); img.onerror = () => resolve(); img.src = String(u); })));
+    };
+    const isFullScreenOnAir = () => {
+      const sc = String((scene as any)?.scene || 'PLAY').toUpperCase();
+      return ['MATCH_INTRO','LINEUPS','MATCH_STATS','FINAL','SET_BREAK','TIMEOUT','BREAK_SLATE'].includes(sc);
+    };
+    const fireSubGraphic = async (items: Array<{ out: any; in: any }>, mode: 'sub' | 'libero') => {
+      const setting = ((scene as any)?.autoTriggers?.substitutionOnAir || 'off') as 'off' | 'auto' | 'ask';
+      if (setting === 'off') return;
+      const doShow = async () => {
+        const payload = {
+          team: side,
+          variant: mode === 'libero' ? 'libero' : 'sub',
+          items: items.map((it) => ({ out: it.out, in: it.in, playerOutId: it.out?.id || it.out?.playerId, playerInId: it.in?.id || it.in?.playerId })),
+          subsUsed: (Number(team.substitutionsUsed ?? team.subsUsed ?? 0) + (mode === 'sub' ? items.length : 0)),
+          subsLimit,
+        };
+        await preloadPhotos(items.flatMap((it) => [it.out?.photoUrl || it.out?.thumbUrl, it.in?.photoUrl || it.in?.thumbUrl]));
+        await loadPreview({ template: 'SUBSTITUTION', payload, duration: Number((scene as any)?.autoTriggers?.substitutionSeconds || 6), autoReturn: true });
+      };
+      if (isFullScreenOnAir()) {
+        notify.info('Full-screen graphic is on air. Show substitution graphic?', { title: 'Substitution', action: { label: 'Show', onClick: () => { void doShow().catch((e:any)=>notify.error(e?.message||'Failed to show graphic')); } }, durationMs: 8000 });
+        return;
+      }
+      if (setting === 'ask') {
+        notify.info('Show substitution graphic on air?', { title: 'Substitution', action: { label: 'Show', onClick: () => { void doShow().catch((e:any)=>notify.error(e?.message||'Failed to show graphic')); } }, durationMs: 8000 });
+        return;
+      }
+      await doShow();
+    };
     return (
-      <Modal isOpen={subOpen} onClose={()=>setSubOpen(false)} title="Substitution / Libero swap">
+      <Modal isOpen={subOpen} onClose={() => setSubOpen(false)} title="Substitution / Libero">
         <div className="space-y-3">
-          <div className="flex gap-2">{(['A','B'] as const).map(s => <Button key={s} size="sm" variant={subForm.side===s?'primary':'outline'} onClick={()=>setSubForm({ side:s, outId: match.teams[s].lineup?.[0]?.id ? String(match.teams[s].lineup[0].id) : '', inId: match.teams[s].bench?.[0]?.id ? String(match.teams[s].bench[0].id) : '' })}>{match.teams[s].shortName || s}</Button>)}</div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div><div className="text-xs font-semibold text-fg-muted mb-1">OUT (on court)</div><div className="space-y-1 max-h-48 overflow-auto pr-1">{onCourt.map((p:any)=>(<button key={String(p.id)} onClick={()=>setSubForm(f=>({...f,outId:String(p.id)}))} className={cn('w-full text-left px-3 py-2 rounded-lg border text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', subForm.outId===String(p.id)?'border-accent bg-accent text-accent-fg':'border-border-strong bg-surface-sunken text-fg hover:bg-surface-alt')}><b>#{p.jerseyNumber ?? '-'}</b> {p.name || 'Player'}</button>))}</div></div>
-            <div><div className="text-xs font-semibold text-fg-muted mb-1">IN (bench)</div><div className="space-y-1 max-h-48 overflow-auto pr-1">{bench.map((p:any)=>(<button key={String(p.id)} onClick={()=>setSubForm(f=>({...f,inId:String(p.id)}))} className={cn('w-full text-left px-3 py-2 rounded-lg border text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', subForm.inId===String(p.id)?'border-success bg-success/10 text-success':'border-border bg-surface-sunken text-fg hover:bg-surface-alt')}><b>#{p.jerseyNumber ?? '-'}</b> {p.name || 'Player'}</button>))}</div></div>
+          <div className="flex flex-wrap gap-2 items-center">
+            {(['A','B'] as const).map(s => <Button key={s} size="sm" variant={subForm.side===s?'primary':'outline'} onClick={()=>{ const t:any = match.teams[s]; const oc = Array.isArray(t.onCourt)?t.onCourt:(t.lineup||[]); const bn=t.bench||[]; setSubForm({ side:s, mode: subForm.mode, outId: oc[0]?.id ? String(oc[0].id) : '', inId: bn[0]?.id ? String(bn[0].id) : '', queue: [] }); }}>{match.teams[s].shortName || s}</Button>)}
+            <div className="ml-auto flex gap-2">
+              <Button size="sm" variant={subForm.mode==='sub'?'primary':'outline'} onClick={()=>setSubForm(f=>({...f, mode:'sub', queue:[]}))}>Substitution</Button>
+              <Button size="sm" variant={subForm.mode==='libero'?'primary':'outline'} onClick={()=>setSubForm(f=>({...f, mode:'libero', queue:[]}))}>Libero</Button>
+            </div>
           </div>
-          <div className="flex justify-end gap-2 pt-1"><Button variant="outline" onClick={()=>setSubOpen(false)}>Cancel</Button><Button variant="primary" disabled={!canConfirm} onClick={async ()=>{ try { await send(makeOp({ kind:'sub', key:'sub', team: side, payload: { playerOutId: subForm.outId, playerInId: subForm.inId }, clientEventId: uuid() })); notify.success('Substitution recorded'); setSubOpen(false); } catch {} }}>Confirm</Button></div>
+          <div className="text-xs text-fg-muted flex flex-wrap gap-3"><span>Subs: <b className="text-fg">{subsUsed}/{subsLimit}</b></span><span>Pairing: <b className="text-fg">{pairing.toUpperCase()}</b></span>{subForm.mode==='libero' && <span>Libero replacements are not counted as substitutions.</span>}</div>
+          {alerts.length > 0 && <div className="text-xs rounded border border-warning/40 bg-warning-subtle text-warning px-3 py-2 space-y-1">{alerts.map((a:any, i:number)=><div key={i}>{a.message}</div>)}</div>}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div><div className="text-xs font-semibold text-fg-muted mb-1">OUT (on court P1–P6)</div><div className="space-y-1 max-h-56 overflow-auto pr-1">{onCourt.map((p:any)=>playerBtn(p, subForm.outId===String(p.id||p.playerId), 'out'))}</div></div>
+            <div><div className="text-xs font-semibold text-fg-muted mb-1">IN (bench)</div><div className="space-y-1 max-h-56 overflow-auto pr-1">{bench.map((p:any)=>playerBtn(p, subForm.inId===String(p.id||p.playerId), 'in'))}</div></div>
+          </div>
+          {subForm.queue.length > 0 && <div className="text-xs border border-border rounded p-2"><div className="font-semibold mb-1">Queued double substitution</div>{subForm.queue.map((q, i) => <div key={i}>#{onCourt.find(p=>String(p.id||p.playerId)===q.outId)?.jerseyNumber ?? '?'} → #{bench.find(p=>String(p.id||p.playerId)===q.inId)?.jerseyNumber ?? '?'}</div>)}</div>}
+          <div className="flex flex-wrap justify-between gap-2 pt-1">
+            <div className="flex gap-2">
+              {subForm.mode==='sub' && <Button variant="outline" disabled={!canConfirm || subForm.queue.length>=1} onClick={()=> setSubForm(f => ({ ...f, queue: [...f.queue, { outId: f.outId, inId: f.inId }], outId: '', inId: '' }))}>Queue double sub</Button>}
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={()=>setSubOpen(false)}>Cancel</Button>
+              <Button variant="primary" disabled={!canConfirm && subForm.queue.length===0} onClick={async ()=>{ try {
+                const items = subForm.queue.length ? subForm.queue : [{ outId: subForm.outId, inId: subForm.inId }];
+                const resolved = items.map((it) => ({ out: onCourt.find((p:any)=>String(p.id||p.playerId)===it.outId) || { id: it.outId }, in: bench.find((p:any)=>String(p.id||p.playerId)===it.inId) || { id: it.inId } }));
+                for (const it of items) await confirmOne(it.outId, it.inId, subForm.mode);
+                setSubOpen(false);
+                notify.success(subForm.mode==='libero' ? 'Libero replacement recorded' : (items.length>1 ? 'Double substitution recorded' : 'Substitution recorded'), { action: { label: 'Undo', onClick: () => onUndo() }, durationMs: 6000 });
+                void fireSubGraphic(resolved, subForm.mode).catch((e:any) => notify.error(e?.message || 'Failed to show substitution graphic'));
+              } catch (e:any) { notify.error(e?.message || 'Failed'); } }}>Confirm{subForm.queue.length ? ' all' : ''}</Button>
+            </div>
+          </div>
         </div>
       </Modal>
     );
   };
 
   const renderFlowBar = () => {
-    const maxSets = match.max_sets || 5;
+    const playAllSets = !!match.rules?.playAllSets;
+    const setsToPlay = Number(match.rules?.setsToPlay || match.max_sets || 5);
+    const maxSets = playAllSets ? setsToPlay : (match.max_sets || 5);
     const hist = match.setHistory || [];
     const steps: Array<{ key: string; label: string; sub?: string; active: boolean; done: boolean }> = [];
     const preDone = !['SCHEDULED','READY'].includes(match.status);
@@ -1073,7 +1235,8 @@ export const LiveControlPage: React.FC = () => {
       const done = !!h?.winner;
       const active = !done && match.current_set === n && match.status !== 'COMPLETED' && match.status !== 'CANCELLED' && match.status !== 'BETWEEN_SETS';
       const sub = done ? `${h.scoreA}-${h.scoreB}` : undefined;
-      steps.push({ key: `s${n}`, label: `Set ${n}`, sub, active, done });
+      const isLast = n === maxSets;
+      steps.push({ key: `s${n}`, label: isLast ? `Set ${n}` : `Set ${n}`, sub, active, done });
       if (n < maxSets) {
         const breakActive = match.status === 'BETWEEN_SETS' && match.current_set === n + 1;
         const breakDone = done && (match.current_set > n || match.status === 'COMPLETED');
@@ -1081,8 +1244,7 @@ export const LiveControlPage: React.FC = () => {
       }
     }
     const finalDone = match.status === 'COMPLETED';
-    const finalActive = match.status === 'COMPLETED';
-    steps.push({ key: 'final', label: 'Final', sub: finalDone ? `${A.sets}-${B.sets}` : undefined, active: finalActive, done: finalDone });
+    steps.push({ key: 'final', label: 'Final', sub: finalDone ? `${A.sets}-${B.sets}` : undefined, active: finalDone, done: finalDone });
     return (
       <div className="px-2 pt-2 pb-1 overflow-x-auto">
         <div className="flex items-center gap-2 min-w-max text-[11px]">
@@ -1095,22 +1257,36 @@ export const LiveControlPage: React.FC = () => {
             <span className="font-bold text-teamB">{B.score}</span>
             <Button size="sm" variant="outline" onClick={()=>onPoint('B')} disabled={!canPlay} className="px-1.5 py-0.5 text-xs">+1</Button>
           </div>
-          {steps.map((st, i) => (
+          {steps.map((st, i) => {
+            const setNum = st.key.startsWith('s') ? Number(st.key.slice(1)) : null;
+            const clickable = !!setNum && st.done;
+            return (
             <React.Fragment key={st.key}>
               {i > 0 && <span className="text-fg-subtle">›</span>}
-              <span className={cn('px-2 py-1 rounded-md border whitespace-nowrap', st.active ? 'bg-accent text-accent-fg border-accent font-bold' : st.done ? 'bg-surface-alt text-fg border-border' : 'bg-surface-sunken text-fg-muted border-border')}>
+              <span onClick={clickable ? () => setSetMenuSet(setNum) : undefined} className={cn('px-2 py-1 rounded-md border whitespace-nowrap', st.active ? 'bg-accent text-accent-fg border-accent font-bold' : st.done ? 'bg-surface-alt text-fg border-border' : 'bg-surface-sunken text-fg-muted border-border', clickable && 'cursor-pointer hover:ring-1 hover:ring-accent/50')}>
                 {st.label}{st.sub ? <span className={cn('ml-1', st.active ? 'text-accent-fg/80' : 'text-fg-muted')}>{st.sub}</span> : null}
               </span>
             </React.Fragment>
-          ))}
+          ); })}
         </div>
       </div>
     );
   };
 
+  const matchAlerts = ((match as any)?.alerts || []) as any[];
   const renderScoreTab = () => (
     <div className="flex-1 min-h-0 flex flex-col">
       {renderFlowBar()}
+      {matchAlerts.length > 0 && (
+        <div className="mx-2 mt-1 space-y-1">
+          {matchAlerts.map((a: any, i: number) => (
+            <div key={i} className="rounded-lg border border-warning/40 bg-warning-subtle text-warning px-3 py-2 text-xs flex items-center justify-between gap-2">
+              <div><span className="font-bold">{a.type === 'LIBERO_SERVE' ? 'Libero serve' : 'Libero front row'}:</span> {a.message}</div>
+              <Button size="sm" variant="outline" onClick={() => { const side = a.team as TeamKey; const t: any = match.teams[side]; const oc = Array.isArray(t.onCourt)?t.onCourt:(t.lineup||[]); const bn = t.bench||[]; const liberoOnCourt = oc.find((p:any)=>p?.isLibero) || oc.find((p:any)=>String(p?.id||p?.playerId)===String(a.playerId)); setSubForm({ side, mode:'libero', outId: String(liberoOnCourt?.id||liberoOnCourt?.playerId||oc[0]?.id||''), inId: String((bn.find((p:any)=>!p?.isLibero)?.id||bn[0]?.id||'')), queue: [] }); setSubOpen(true); }}>Swap back</Button>
+            </div>
+          ))}
+        </div>
+      )}
       {coachStep > 0 && coachStep <= 3 && (
         <div className="mx-2 mt-1 rounded-lg border border-accent/40 bg-accent/10 p-2 text-xs text-fg flex items-start justify-between gap-3">
           <div>
@@ -1142,7 +1318,7 @@ export const LiveControlPage: React.FC = () => {
               </div>
               {pendingAttribution && (
                 <div className="text-[11px] text-warning bg-warning-subtle border border-warning/30 rounded-full px-2.5 py-1 max-w-full">
-                  Attribute {pendingAttribution.action} ({pendingAttribution.team}) - tap player ({Math.max(0, Math.ceil((pendingAttribution.expiresAt - Date.now())/1000))}s)
+                  Attribute {pendingAttribution.action} ({pendingAttribution.team}): tap a player
                   {pendingAttribution.suggestedPlayerId && (() => { const p: any = (match.teams[pendingAttribution.team].lineup||[]).find((x:any)=>String(x.id)===String(pendingAttribution.suggestedPlayerId)); return p ? <button type="button" className="ml-2 underline font-semibold" onClick={() => void attributePendingToPlayer(pendingAttribution.team, String(p.id))}>Suggest #{p.jerseyNumber ?? '?'} {p.name || ''}</button> : null; })()}
                   {pendingAttribution.action === 'BLOCK' && <span className="ml-2 text-fg-muted">Choose blocker</span>}
                   <button type="button" className="ml-2 underline" onClick={clearAttributionWindow}>Skip</button>
@@ -1153,24 +1329,47 @@ export const LiveControlPage: React.FC = () => {
                 {(() => {
                   const s = match.status;
                   if (s === 'COMPLETED' || s === 'CANCELLED') return <Button variant="primary" size="sm" onClick={() => setSetSummarySet(setSummarySet || currentSetNumber)} className="px-4 py-2">View final</Button>;
-                  if (s === 'BETWEEN_SETS') return <Button variant="primary" size="sm" onClick={openStartSetDialog} className="px-4 py-2"><ChevronRight className="w-4 h-4"/>Start Set {currentSetNumber}</Button>;
+                  if (s === 'BETWEEN_SETS') {
+                    const held = !!autoStart?.held;
+                    const secs = autoStartSecondsLeft;
+                    const nextN = autoStart?.nextSetNumber || currentSetNumber;
+                    const label = secs != null && !held ? `Set ${nextN} starts in ${Math.floor(secs/60)}:${String(secs%60).padStart(2,'0')}` : `Start Set ${nextN}`;
+                    return (
+                      <div className="flex flex-col items-center gap-1.5">
+                        <Button variant="primary" size="sm" onClick={() => void onStartNextSetNow()} className="px-4 py-2"><ChevronRight className="w-4 h-4"/>{secs != null && !held ? 'Start now' : label}</Button>
+                        {secs != null && !held && <div className="text-[11px] text-fg-muted">{label} <button type="button" className="underline ml-1" onClick={() => void onHoldNextSet()}>Hold</button></div>}
+                        {held && <div className="text-[11px] text-warning">Auto-start held. <button type="button" className="underline ml-1" onClick={() => void onResumeNextSet()}>Resume</button> <button type="button" className="underline ml-1" onClick={openStartSetDialog}>Edit lineup</button></div>}
+                      </div>
+                    );
+                  }
                   if (s === 'SCHEDULED' || s === 'READY') return <Button variant="primary" size="sm" onClick={openStartSetDialog} className="px-4 py-2"><ChevronRight className="w-4 h-4"/>Start Set 1</Button>;
                   if (s === 'LIVE' && (setCanEnd || pendingEndFlag)) {
                     const w = setWinnerSide || (curA > curB ? 'A' : curB > curA ? 'B' : null);
-                    const label = w ? `End Set ${currentSetNumber} (${match.teams[w].shortName || w} wins ${curA}-${curB})` : `End Set ${currentSetNumber}`;
-                    return <Button variant="primary" size="sm" onClick={() => void onEndSet()} className={cn('px-4 py-2', 'animate-pulse ring-2 ring-accent/50')}><ChevronRight className="w-4 h-4"/>{label}</Button>;
+                    const winnerName = w ? (match.teams[w].shortName || w) : '';
+                    const confirmLabel = w ? `Set point reached: End Set ${currentSetNumber}` : `End Set ${currentSetNumber}`;
+                    if (transitionMode === 'FULL_AUTO') {
+                      return <div className="flex flex-col items-center gap-1"><div className="text-[11px] text-warning font-semibold">Set ending automatically… <button type="button" className="underline ml-1" onClick={()=>onUndo()}>Undo</button></div></div>;
+                    }
+                    return <Button variant="primary" size="sm" onClick={() => void onEndSet()} className={cn('px-4 py-2', 'animate-pulse ring-2 ring-accent/50')}><ChevronRight className="w-4 h-4"/>{confirmLabel}</Button>;
                   }
                   if (s === 'LIVE') return <Button variant="outline" size="sm" disabled title={`Set ends at ${targetPoints} with a ${minDiff}-point lead`} className="px-4 py-2 opacity-70">End Set {currentSetNumber}</Button>;
                   return null;
                 })()}
               </div>
               {match.status === 'LIVE' && !setCanEnd && !pendingEndFlag && <div className="text-[11px] text-fg-muted">Set ends at {targetPoints} with a {minDiff}-point lead</div>}
-              {pendingEndFlag && <div className="text-[11px] text-warning font-semibold">Set won - scoring locked. End set or undo.</div>}
+              {pendingEndFlag && transitionMode !== 'FULL_AUTO' && <div className="text-[11px] text-warning font-semibold">Scoring locked. Confirm set end or undo last point.</div>}
+              {setEndUndoToast && setEndUndoToast.until > Date.now() && <div className="text-[11px] bg-surface-alt border border-border rounded px-2 py-1">Set {setEndUndoToast.setNumber} ended. <button type="button" className="underline font-semibold" onClick={async()=>{ try { await onReopenSet(setEndUndoToast.setNumber); setSetEndUndoToast(null); } catch{} }}>Undo</button></div>}
               {(match.status === 'SCHEDULED' || match.status === 'READY') && <div className="text-[11px] text-fg-muted">Scoring starts after Start Set.</div>}
               {match.status === 'LIVE' && !pendingEndFlag && <button type="button" onClick={() => { setEndSetEarlyReason(''); setEndSetEarlyOpen(true); }} className="text-[11px] text-fg-subtle underline underline-offset-2 hover:text-fg">End set early…</button>}
               <Button variant="danger" onClick={()=>onUndo()} title={lastUndoLabel} className="w-full max-w-[260px] text-sm py-2.5"><RotateCcw className="w-4 h-4"/>{lastUndoLabel || 'UNDO (Z)'}</Button>
               <div className="w-full mt-0.5 min-h-0"><div className="text-[11px] text-fg-muted mb-1">Last 5 events (tap to attribute/undo)</div><div className="grid gap-1">{lastEvents.map((ev:any, i:number) => {
-                const actionName = ev.action === 'ACTION_RECORDED' ? String(ev.payload?.action||'ACTION') : ev.action;
+                const actionName = ev.action === 'ACTION_RECORDED'
+                  ? String(ev.payload?.action||'ACTION')
+                  : ev.action === 'SUBSTITUTION_RECORDED'
+                    ? `SUB ${ev.payload?.out ?? ''}→${ev.payload?.in ?? ''}`
+                    : ev.action === 'LIBERO_REPLACEMENT'
+                      ? `LIBERO ${ev.payload?.out ?? ''}→${ev.payload?.in ?? ''}`
+                      : ev.action;
                 const scoring = ev.action === 'POINT_AWARDED' || (ev.action === 'ACTION_RECORDED' && ['KILL','ACE','BLOCK','ATTACK_ERROR','POINT'].includes(String(ev.payload?.action||'').toUpperCase()));
                 const unattributed = scoring && !ev.playerId && !ev.payload?.playerId;
                 const attrPid = ev.playerId || ev.payload?.playerId;
@@ -1234,76 +1433,143 @@ export const LiveControlPage: React.FC = () => {
     })();
     return (
     <div className="flex-1 min-h-0 overflow-auto p-3 space-y-4">
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_1fr_1.2fr] gap-3 items-start">
-        <MonitorView match={match} scene={previewScene} label="Preview" />
-        <MonitorView match={match} scene={scene} label="Program" onAir={programOnAir} />
-        <div className="space-y-3 min-w-0">
-          <Card className="!p-3">
-            <CardHeader><CardTitle>Cue control</CardTitle><Layers className="w-4 h-4 text-fg-muted" /></CardHeader>
-            <div className="flex items-center gap-2 flex-wrap mb-2">
-              <Label className="!mb-0 text-[11px]">Mode</Label>
-              <div className="inline-flex rounded-lg border border-border overflow-hidden">
-                <button type="button" className={cn('px-2.5 py-1 text-xs font-semibold', graphicsMode==='direct' ? 'bg-accent text-accent-fg' : 'bg-surface-sunken text-fg-muted hover:bg-surface-alt')} onClick={()=>{ setGraphicsMode('direct'); try { localStorage.setItem('qwesie.graphicsMode','direct'); } catch {} }}>Direct</button>
-                <button type="button" className={cn('px-2.5 py-1 text-xs font-semibold border-l border-border', graphicsMode==='preview_take' ? 'bg-accent text-accent-fg' : 'bg-surface-sunken text-fg-muted hover:bg-surface-alt')} onClick={()=>{ setGraphicsMode('preview_take'); try { localStorage.setItem('qwesie.graphicsMode','preview_take'); } catch {} }}>Preview then Take</button>
-              </div>
-              {programOnAir && <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wider text-danger px-2 py-0.5 rounded border border-danger/40 bg-danger-subtle"><span className="w-1.5 h-1.5 rounded-full bg-danger animate-pulse" />ON AIR: {onAirGraphicName}</span>}
-            </div>
-            {graphicsMode === 'preview_take' && previewPending && (
-              <div className="mb-2 rounded-lg border border-warning/40 bg-warning-subtle text-warning px-3 py-2 text-xs font-semibold">
-                Loaded in Preview. Press TAKE (Enter) to send to OBS.
-              </div>
-            )}
-            <div className="flex items-center gap-2 flex-wrap mb-2">
-              <Button size="sm" variant="primary" className={cn(previewPending && 'animate-pulse ring-2 ring-warning/60')} onClick={()=>void takePreview()} disabled={cueBusy !== null}><ArrowRightCircle className="w-4 h-4" />TAKE (Enter)</Button>
-              <Button size="sm" variant="danger" onClick={()=>void clearProgram()} disabled={cueBusy !== null}><XCircle className="w-4 h-4" />CLEAR (Esc)</Button>
-              <div className={cn('text-[11px] px-2 py-1 rounded border font-semibold', programOnAir ? 'border-danger/40 text-danger bg-danger-subtle' : 'border-border text-fg-muted bg-surface-sunken')}>{programOnAir ? `ON AIR: ${onAirGraphicName}` : 'ON AIR: Scorebug / Clear'}</div>
-            </div>
-            <div className="text-[11px] text-fg-muted mb-2">Preview: <span className="text-fg font-semibold">{cueLabel(previewState.cue)}</span></div>
-            <div className="flex items-center gap-2 flex-wrap mb-2">
-              <Label className="!mb-0 text-[11px]">Player attribution on air</Label>
-              <select
-                className="h-8 rounded-[8px] border border-border-strong bg-surface-sunken px-2 text-xs text-fg"
-                value={(scene?.autoTriggers as any)?.attributionOnAir || 'off'}
-                onChange={async (e) => {
-                  if (!matchId) return;
-                  const value = e.target.value as 'off' | 'auto' | 'one-click';
-                  try { await broadcastApi.setAutoTriggers(matchId, { attributionOnAir: value }); await refetchScene(); }
-                  catch (err: any) { notify.error(err?.message || 'Failed to update attribution setting'); }
-                }}
-                disabled={!matchId}
-              >
-                <option value="off">Off</option>
-                <option value="auto">Auto</option>
-                <option value="one-click">One-click</option>
-              </select>
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap mb-2">
-              {SCENE_BTNS.map(b => (
-                <Button key={b.scene} size="sm" variant={(previewState.cue?.template || null) === (b.cue.template || null) ? 'primary' : 'outline'} onClick={()=>void loadPreview(b.cue)} title={`Load ${b.label} to preview${b.key ? ` (${b.key})` : ''}`}>
-                  <Eye className="w-3.5 h-3.5" />{b.label}{b.key?` (${b.key})`:''}
-                </Button>
-              ))}
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-fg-muted">Output status</div>
-              <div className="flex flex-wrap gap-1.5">
-                {ackChips.map((c: any, i: number) => c.kind === 'none' ? (
-                  <span key={i} className="text-[11px] px-2 py-1 rounded border border-warning/40 bg-warning-subtle text-warning">{c.text}</span>
-                ) : c.kind === 'mismatch' ? (
-                  <span key={i} className="text-[11px] px-2 py-1 rounded border border-warning/40 bg-warning-subtle text-warning inline-flex items-center gap-1.5">
-                    <span>{c.text} — {c.mismatchText}</span>
-                    <button type="button" className="underline font-bold" onClick={() => { const mId = c.fixMatchId; if (mId) { void systemApi.setActiveCourtMatch(court, mId).then(()=>systemApi.activeCourtMatch(court)).then(r=>setCourtOnAirState(r)).catch(()=>{}); navigate(`/live/${mId}?tab=graphics`); } }}>Fix</button>
-                  </span>
-                ) : (
-                  <span key={i} className="text-[11px] px-2 py-1 rounded border border-success/40 bg-success-subtle text-success">{c.text}</span>
-                ))}
-              </div>
-            </div>
-          </Card>
+      <div className={cn(pinMonitors ? 'sticky top-0 z-20 bg-background/95 backdrop-blur pb-2' : '')}>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="text-xs font-semibold text-fg-muted">Monitors</div>
+          <Button size="sm" variant={pinMonitors ? 'primary' : 'outline'} onClick={() => { const v = !pinMonitors; setPinMonitors(v); try { localStorage.setItem('qwesie.pinMonitors', v ? '1' : '0'); } catch {} }}>{pinMonitors ? 'Pinned' : 'Pin monitors'}</Button>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+          <div className="min-w-0"><div className="w-full max-h-[40vh] aspect-video"><MonitorView match={match} scene={previewScene} label="Preview" /></div></div>
+          <div className="min-w-0"><div className="w-full max-h-[40vh] aspect-video"><MonitorView match={match} scene={scene} label="Program" onAir={programOnAir} /></div></div>
+        </div>
+      </div>
 
-          <Card className="!p-3">
-            <CardHeader><CardTitle>Cue library & graphics</CardTitle><Tv className="w-4 h-4 text-fg-muted" /></CardHeader>
-            <div className="space-y-2">
+      <Card className="!p-3">
+        <CardHeader><CardTitle>Cue strip</CardTitle><Layers className="w-4 h-4 text-fg-muted" /></CardHeader>
+        <div className="flex items-center gap-2 flex-wrap mb-2">
+          <Label className="!mb-0 text-[11px]">Mode</Label>
+          <div className="inline-flex rounded-lg border border-border overflow-hidden">
+            <button type="button" className={cn('px-2.5 py-1 text-xs font-semibold', graphicsMode==='direct' ? 'bg-accent text-accent-fg' : 'bg-surface-sunken text-fg-muted hover:bg-surface-alt')} onClick={()=>{ setGraphicsMode('direct'); try { localStorage.setItem('qwesie.graphicsMode','direct'); } catch {} }}>Direct</button>
+            <button type="button" className={cn('px-2.5 py-1 text-xs font-semibold border-l border-border', graphicsMode==='preview_take' ? 'bg-accent text-accent-fg' : 'bg-surface-sunken text-fg-muted hover:bg-surface-alt')} onClick={()=>{ setGraphicsMode('preview_take'); try { localStorage.setItem('qwesie.graphicsMode','preview_take'); } catch {} }}>Preview then Take</button>
+          </div>
+          {programOnAir && <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wider text-danger px-2 py-0.5 rounded border border-danger/40 bg-danger-subtle"><span className="w-1.5 h-1.5 rounded-full bg-danger animate-pulse" />ON AIR: {onAirGraphicName}</span>}
+          {graphicsMode === 'preview_take' && previewPending && <span className="text-[11px] px-2 py-1 rounded border border-warning/40 bg-warning-subtle text-warning font-semibold">Loaded in Preview. Press TAKE (Enter)</span>}
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button size="sm" variant="primary" className={cn(previewPending && 'animate-pulse ring-2 ring-warning/60')} onClick={()=>void takePreview()} disabled={cueBusy !== null}><ArrowRightCircle className="w-4 h-4" />TAKE (Enter)</Button>
+          <Button size="sm" variant="danger" onClick={()=>void clearProgram()} disabled={cueBusy !== null}><XCircle className="w-4 h-4" />CLEAR (Esc)</Button>
+          <div className={cn('text-[11px] px-2 py-1 rounded border font-semibold', programOnAir ? 'border-danger/40 text-danger bg-danger-subtle' : 'border-border text-fg-muted bg-surface-sunken')}>{programOnAir ? `ON AIR: ${onAirGraphicName}` : 'ON AIR: Scorebug / Clear'}</div>
+          <div className="text-[11px] text-fg-muted">Preview: <span className="text-fg font-semibold">{cueLabel(previewState.cue)}</span></div>
+        </div>
+      </Card>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
+        <Card className="!p-3 min-w-0">
+          <details open>
+            <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Cue control / Cue board</CardTitle><Eye className="w-4 h-4 text-fg-muted" /></CardHeader></summary>
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center gap-2 flex-wrap mb-2">
+                <Label className="!mb-0 text-[11px]">Player attribution on air</Label>
+                <select className="h-8 rounded-[8px] border border-border-strong bg-surface-sunken px-2 text-xs text-fg" value={(scene?.autoTriggers as any)?.attributionOnAir || 'off'} onChange={async (e) => { if (!matchId) return; const value = e.target.value as 'off' | 'auto' | 'one-click'; try { await broadcastApi.setAutoTriggers(matchId, { attributionOnAir: value }); await refetchScene(); } catch (err: any) { notify.error(err?.message || 'Failed to update attribution setting'); } }} disabled={!matchId}>
+                  <option value="off">Off</option><option value="auto">Auto</option><option value="one-click">One-click</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap mb-2">
+                <Label className="!mb-0 text-[11px]">Substitution on air</Label>
+                <select className="h-8 rounded-[8px] border border-border-strong bg-surface-sunken px-2 text-xs text-fg" value={(scene?.autoTriggers as any)?.substitutionOnAir || 'off'} onChange={async (e) => { if (!matchId) return; const value = e.target.value as 'off' | 'auto' | 'ask'; try { await broadcastApi.setAutoTriggers(matchId, { substitutionOnAir: value }); await refetchScene(); } catch (err: any) { notify.error(err?.message || 'Failed to update substitution setting'); } }} disabled={!matchId}>
+                  <option value="off">Off</option><option value="auto">Auto</option><option value="ask">Ask</option>
+                </select>
+                <Label className="!mb-0 text-[11px]">Secs</Label>
+                <input type="number" min={2} max={30} className="h-8 w-16 rounded-[8px] border border-border-strong bg-surface-sunken px-2 text-xs text-fg" value={Number((scene?.autoTriggers as any)?.substitutionSeconds || 6)} onChange={async (e) => { if (!matchId) return; const v = Math.max(2, Math.min(30, Number(e.target.value) || 6)); try { await broadcastApi.setAutoTriggers(matchId, { substitutionSeconds: v }); await refetchScene(); } catch {} }} disabled={!matchId} />
+              </div>
+              <div className="space-y-2 mb-2">
+                <div className="flex gap-1.5 flex-wrap">
+                  {['Match','Intro','League','Team & player','Brand','Recents','Favorites'].map(g => <button key={g} type="button" className={cn('px-2 py-1 rounded text-[11px] border', cueGroup===g ? 'bg-accent text-accent-fg border-accent' : 'bg-surface-sunken text-fg-muted border-border')} onClick={()=>setCueGroup(g)}>{g}</button>)}
+                </div>
+                <div className="flex gap-2 flex-wrap items-center">
+                  <Input value={cueSearch} onChange={e=>setCueSearch(e.target.value)} placeholder="Find cue..." className="h-8 text-xs max-w-[220px]" />
+                  <Label className="!mb-0 text-[11px]">Leader category</Label>
+                  <select className="h-8 rounded border border-border-strong bg-surface-sunken px-2 text-xs" value={leaderCategory} onChange={e=>setLeaderCategory(e.target.value)}>
+                    {['kills','points','aces','blocks','digs','assists','reception'].map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div className="flex items-start gap-2 flex-wrap">
+                  {(() => {
+                    const ctxBase = { competitionId: (match as any)?.competitionId, divisionId: (match as any)?.divisionId, leaderCategory, team: 'A' };
+                    const q = cueSearch.trim().toLowerCase();
+                    const order = cueLayout.order || [];
+                    let defs = CUE_BOARD.slice().sort((a,b)=>{ const ai=order.indexOf(a.id); const bi=order.indexOf(b.id); return (ai===-1?999:ai)-(bi===-1?999:bi); });
+                    defs = defs.filter(d => cueGroup === 'Recents' ? cueRecents.includes(d.id) : cueGroup === 'Favorites' ? cueFavorites.includes(d.id) : d.group === cueGroup);
+                    if (q) defs = CUE_BOARD.filter(d => `${d.label} ${d.group} ${d.keywords||''}`.toLowerCase().includes(q));
+                    return defs.map((b) => {
+                      const st = cueLayout.settings?.[b.id] || {};
+                      const ctx = { ...ctxBase, ...st, leaderCategory: st.category || leaderCategory };
+                      const cue = typeof b.cue === 'function' ? (b.cue as any)(ctx) : { ...b.cue, payload: { ...(b.cue as any).payload, ...st } };
+                      if (st.competitionId) cue.payload = { ...cue.payload, competitionId: st.competitionId };
+                      if (st.divisionId) cue.payload = { ...cue.payload, divisionId: st.divisionId };
+                      if (st.category) cue.payload = { ...cue.payload, category: st.category };
+                      if (st.limit) cue.payload = { ...cue.payload, limit: Number(st.limit) };
+                      if (st.dwell) cue.duration = Number(st.dwell);
+                      if (st.autoReturn != null) cue.autoReturn = !!st.autoReturn;
+                      const disabled = b.disabledReason ? b.disabledReason(ctx) : null;
+                      const fav = cueFavorites.includes(b.id);
+                      const pinned = cueLayout.pinned.includes(b.id);
+                      const isActive = (previewState.cue?.template || null) === (cue.template || null);
+                      return (
+                        <div key={b.id} className={cn('rounded-lg border p-1.5 bg-surface-sunken/40', isActive ? 'border-accent' : 'border-border')} style={{ minWidth: 140 }}>
+                          <div className="flex items-center gap-1 mb-1">
+                            <div className="w-16 h-9 rounded bg-gradient-to-br from-accent/30 to-surface-alt border border-border flex items-center justify-center text-[9px] font-bold text-fg-muted text-center px-1 leading-tight">{String(cue.template || 'SCOREBUG').replace(/_/g,' ').slice(0,24)}</div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-[11px] font-semibold truncate">{b.label}</div>
+                              <div className="text-[10px] text-fg-subtle truncate">{b.key ? `Hotkey ${b.key}` : b.group}</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <Button size="sm" variant={isActive ? 'primary' : 'outline'} disabled={!!disabled} title={disabled || `Load ${b.label} to preview${b.key ? ` (${b.key})` : ''}`} onClick={()=>{ void loadPreview(cue); setCueRecents((prev: string[]) => { const next = [b.id, ...prev.filter((x: string)=>x!==b.id)].slice(0,12); return next; }); }}><Eye className="w-3.5 h-3.5" />Cue</Button>
+                            <button type="button" className={cn('text-[11px] px-1', fav ? 'text-warning' : 'text-fg-subtle')} title={fav?'Unfavorite':'Favorite'} onClick={()=>setCueFavorites((prev: string[])=>{ const next=fav?prev.filter((x: string)=>x!==b.id):[...prev,b.id]; return next; })}>*</button>
+                            <button type="button" className={cn('text-[11px] px-1', pinned ? 'text-accent' : 'text-fg-subtle')} title={pinned?'Unpin':'Pin'} onClick={()=>setCueLayout(prev=>({ ...prev, pinned: prev.pinned.includes(b.id) ? prev.pinned.filter(x=>x!==b.id) : [...prev.pinned,b.id] }))}>Pin</button>
+                            <button type="button" className="text-[11px] px-1 text-fg-subtle" title="Settings" onClick={()=>setCueSettingsOpen(v=>v===b.id?null:b.id)}>Set</button>
+                            <button type="button" className="text-[11px] px-1 text-fg-subtle" title="Add to rundown" onClick={async()=>{ if(!matchId) return; const step={ id:`rundown-${b.id}-${Date.now()}`, template: cue.template || 'MATCH_INTRO', payload: cue.payload || {}, durationMs: Math.max(1000, (Number(cue.duration)||8)*1000), label: b.label, enabled:true }; const prev=introSeq?.steps||[]; await broadcastApi.updateIntroSequence(matchId,{ steps:[...prev,step] } as any); await refetchIntroSeq(); notify.success(`${b.label} added to rundown`); }}>+R</button>
+                            <button type="button" className="text-[11px] px-1 text-fg-subtle" title="Move up" onClick={()=>setCueLayout(prev=>{ const orderArr=[...new Set([...prev.order, ...CUE_BOARD.map(x=>x.id)])]; const i=orderArr.indexOf(b.id); if(i>0){ [orderArr[i-1],orderArr[i]]=[orderArr[i],orderArr[i-1]]; } return {...prev, order: orderArr}; })}>Up</button>
+                            <button type="button" className="text-[11px] px-1 text-fg-subtle" title="Move down" onClick={()=>setCueLayout(prev=>{ const orderArr=[...new Set([...prev.order, ...CUE_BOARD.map(x=>x.id)])]; const i=orderArr.indexOf(b.id); if(i>=0 && i<orderArr.length-1){ [orderArr[i+1],orderArr[i]]=[orderArr[i],orderArr[i+1]]; } return {...prev, order: orderArr}; })}>Dn</button>
+                          </div>
+                          {cueSettingsOpen===b.id && (
+                            <div className="mt-1 p-1.5 rounded border border-border bg-surface text-[10px] space-y-1">
+                              <div className="grid grid-cols-2 gap-1"><label>Rows<input className="w-full h-6 rounded border border-border bg-surface-sunken px-1" type="number" value={st.limit||''} onChange={e=>setCueLayout(prev=>({ ...prev, settings:{ ...prev.settings, [b.id]:{ ...(prev.settings[b.id]||{}), limit:e.target.value } } }))} /></label><label>Dwell(s)<input className="w-full h-6 rounded border border-border bg-surface-sunken px-1" type="number" value={st.dwell||''} onChange={e=>setCueLayout(prev=>({ ...prev, settings:{ ...prev.settings, [b.id]:{ ...(prev.settings[b.id]||{}), dwell:e.target.value } } }))} /></label></div>
+                              <label className="block">Category<input className="w-full h-6 rounded border border-border bg-surface-sunken px-1" value={st.category||''} onChange={e=>setCueLayout(prev=>({ ...prev, settings:{ ...prev.settings, [b.id]:{ ...(prev.settings[b.id]||{}), category:e.target.value } } }))} placeholder="kills/points..." /></label>
+                              <label className="inline-flex items-center gap-1"><input type="checkbox" checked={!!st.autoReturn} onChange={e=>setCueLayout(prev=>({ ...prev, settings:{ ...prev.settings, [b.id]:{ ...(prev.settings[b.id]||{}), autoReturn:e.target.checked } } }))} /> Auto-return</label>
+                            </div>
+                          )}
+                          {disabled && <div className="text-[10px] text-warning mt-1">{disabled}</div>}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-fg-muted">Output status</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ackChips.map((c: any, i: number) => c.kind === 'none' ? (
+                    <span key={i} className="text-[11px] px-2 py-1 rounded border border-warning/40 bg-warning-subtle text-warning">{c.text}</span>
+                  ) : c.kind === 'mismatch' ? (
+                    <span key={i} className="text-[11px] px-2 py-1 rounded border border-warning/40 bg-warning-subtle text-warning inline-flex items-center gap-1.5">
+                      <span>{c.text} - {c.mismatchText}</span>
+                      <button type="button" className="underline font-bold" onClick={() => { const mId = c.fixMatchId; if (mId) { void systemApi.setActiveCourtMatch(court, mId).then(()=>systemApi.activeCourtMatch(court)).then(r=>setCourtOnAirState(r)).catch(()=>{}); navigate(`/live/${mId}?tab=graphics`); } }}>Fix</button>
+                    </span>
+                  ) : (
+                    <span key={i} className="text-[11px] px-2 py-1 rounded border border-success/40 bg-success-subtle text-success">{c.text}</span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </details>
+        </Card>
+
+        <Card className="!p-3 min-w-0">
+          <details open>
+            <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Cue library & graphics</CardTitle><Tv className="w-4 h-4 text-fg-muted" /></CardHeader></summary>
+            <div className="space-y-2 pt-1">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 <div className="md:col-span-2"><Label>Template</Label><Select value={selectedTemplate} onChange={e=>setSelectedTemplate(e.target.value)}>{(templates as any[]).map(t=> <option key={t.id} value={t.id}>{t.name}</option>)}</Select></div>
                 <div><Label>Duration (s, 0=manual)</Label><Input type="number" min={0} value={graphicDuration} onChange={e=>setGraphicDuration(e.target.value)} /></div>
@@ -1311,6 +1577,22 @@ export const LiveControlPage: React.FC = () => {
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" onClick={()=>activateTemplate(selectedTemplate)} disabled={!matchId}>Activate / Replace</Button>
                 <Button size="sm" variant="danger" onClick={dismissGraphic} disabled={!matchId}>Dismiss graphic</Button>
+                <Button size="sm" variant="outline" disabled={!matchId} onClick={async () => {
+                  if (!matchId) return;
+                  try {
+                    await broadcastApi.setGraphicState(matchId, { template: 'PLAYER_TOP10', visible: true, durationSeconds: Number(graphicDuration) || 12, payload: { competitionId: (match as any)?.competitionId || (match as any)?.competition?.id, limit: 10, title: 'TOP 10 PERFORMERS' } });
+                    await refetchGraphic(); await refetchScene();
+                    notify.success('Top 10 Performers on air');
+                  } catch (e: any) { notify.error(e?.message || 'Failed to take Top 10'); }
+                }}>Top 10 Performers</Button>
+                <Button size="sm" variant="outline" disabled={!matchId || !['COMPLETED','FINISHED'].includes(String(match?.status))} title={!['COMPLETED','FINISHED'].includes(String(match?.status)) ? 'Available after the match' : 'Take the Player of the Match award on air'} onClick={async () => {
+                  if (!matchId) return;
+                  try {
+                    await broadcastApi.setGraphicState(matchId, { template: 'PLAYER_TOP10', visible: true, durationSeconds: Number(graphicDuration) || 15, payload: { mode: 'award', matchId } });
+                    await refetchGraphic(); await refetchScene();
+                    notify.success('Player of the Match on air');
+                  } catch (e: any) { notify.error(e?.message || 'Failed to take Player of the Match'); }
+                }}>Player of the Match</Button>
                 <div className="flex items-center gap-2 flex-wrap">
                   <label className="text-xs text-fg-muted">Theme</label>
                   <select
@@ -1333,62 +1615,71 @@ export const LiveControlPage: React.FC = () => {
               </div>
               <div className="text-xs text-fg-subtle">Active: <span className="font-semibold text-fg-muted">{(graphicState?.activeTemplate || 'SCOREBUG').replace(/_/g,' ')}</span> {graphicState?.visible ? '(visible)' : ''}</div>
             </div>
-          </Card>
+          </details>
+        </Card>
 
+        <div className="space-y-3 min-w-0">
           <Card className="!p-3 border-warning/30 bg-warning-subtle">
-            <CardHeader><CardTitle>Break controls</CardTitle><Coffee className="w-4 h-4 text-warning" /></CardHeader>
-            <div className="space-y-2">
-              <div className={cn('text-xs px-2.5 py-1 rounded-full border font-semibold inline-flex', breakActive ? 'bg-warning-subtle border-warning/30 text-warning' : 'bg-surface-raised border-border text-fg-muted')}>{breakActive ? `ACTIVE: ${breakState?.label}` : 'No active break'}</div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                <div className="md:col-span-2"><Label>Break type</Label><Select value={breakType} onChange={e=>{ const v=e.target.value; setBreakType(v); const def = BREAK_TYPES.find(b=>b.id===v)?.defaultDuration ?? 30; setBreakDuration(String(def)); }}>{BREAK_TYPES.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</Select></div>
-                <div><Label>Duration (s)</Label><Input type="number" min={0} value={breakDuration} onChange={e=>setBreakDuration(e.target.value)} /></div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" onClick={startBreak} disabled={!matchId}><TimerReset className="w-4 h-4" />Start break</Button>
-                <Button size="sm" variant="outline" onClick={endBreak} disabled={!matchId || !breakActive}>End break state</Button>
-                <Button size="sm" variant="secondary" onClick={onResumeMatch} disabled={!matchId}><Play className="w-4 h-4" />Resume match</Button>
-              </div>
-              {breakActive && suggested.length > 0 && (
-                <div className="pt-1">
-                  <div className="text-xs font-semibold text-warning mb-1">Suggested graphics</div>
-                  <div className="flex flex-wrap gap-1.5">{suggested.map(id => { const t = (templates as any[]).find(x=>x.id===id); return <Button key={id} size="sm" variant="outline" onClick={()=>{ setSelectedTemplate(id); void activateTemplate(id); }}>{t?.name || id.replace(/_/g,' ')}</Button>; })}</div>
+            <details open>
+              <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Break controls</CardTitle><Coffee className="w-4 h-4 text-warning" /></CardHeader></summary>
+              <div className="space-y-2 pt-1">
+                <div className={cn('text-xs px-2.5 py-1 rounded-full border font-semibold inline-flex', breakActive ? 'bg-warning-subtle border-warning/30 text-warning' : 'bg-surface-raised border-border text-fg-muted')}>{breakActive ? `ACTIVE: ${breakState?.label}` : 'No active break'}</div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  <div className="md:col-span-2"><Label>Break type</Label><Select value={breakType} onChange={e=>{ const v=e.target.value; setBreakType(v); const def = BREAK_TYPES.find(b=>b.id===v)?.defaultDuration ?? 30; setBreakDuration(String(def)); }}>{BREAK_TYPES.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</Select></div>
+                  <div><Label>Duration (s)</Label><Input type="number" min={0} value={breakDuration} onChange={e=>setBreakDuration(e.target.value)} /></div>
                 </div>
-              )}
-            </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="primary" onClick={startBreak} disabled={!matchId}><TimerReset className="w-4 h-4" />Start break</Button>
+                  <Button size="sm" variant="outline" onClick={endBreak} disabled={!matchId || !breakActive}>End break state</Button>
+                  <Button size="sm" variant="secondary" onClick={onResumeMatch} disabled={!matchId}><Play className="w-4 h-4" />Resume match</Button>
+                </div>
+                {breakActive && suggested.length > 0 && (
+                  <div className="pt-1">
+                    <div className="text-xs font-semibold text-warning mb-1">Suggested graphics</div>
+                    <div className="flex flex-wrap gap-1.5">{suggested.map(id => { const t = (templates as any[]).find(x=>x.id===id); return <Button key={id} size="sm" variant="outline" onClick={()=>{ setSelectedTemplate(id); void activateTemplate(id); }}>{t?.name || id.replace(/_/g,' ')}</Button>; })}</div>
+                  </div>
+                )}
+              </div>
+            </details>
           </Card>
 
           <Card className="!p-3">
-            <CardHeader><CardTitle>Intro Sequence</CardTitle><Play className="w-4 h-4 text-fg-muted" /></CardHeader>
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className={cn('px-2 py-1 rounded border font-semibold', introSeq?.status === 'running' ? 'border-success/40 bg-success-subtle text-success' : introSeq?.status === 'paused' ? 'border-warning/40 bg-warning-subtle text-warning' : 'border-border bg-surface-sunken text-fg-muted')}>{String(introSeq?.status || 'idle').toUpperCase()}</span>
-                <span className="text-fg-muted">Step {(introSeq?.index ?? 0) + 1}/{Math.max(1, (introSeq?.steps || []).filter((s:any)=>s.enabled!==false).length)}</span>
-                {introSeq?.status === 'running' && <span className="text-warning font-semibold">Next in {introCountdown || '-'}</span>}
-                <span className="text-fg-muted">Mode: {graphicsMode === 'preview_take' ? 'Preview-then-Take' : 'Direct'}</span>
+            <details open>
+              <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Rundown / Intro Sequence</CardTitle><Play className="w-4 h-4 text-fg-muted" /></CardHeader></summary>
+              <div className="space-y-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className={cn('px-2 py-1 rounded border font-semibold', introSeq?.status === 'running' ? 'border-success/40 bg-success-subtle text-success' : introSeq?.status === 'paused' ? 'border-warning/40 bg-warning-subtle text-warning' : 'border-border bg-surface-sunken text-fg-muted')}>{String(introSeq?.status || 'idle').toUpperCase()}</span>
+                  <span className="text-fg-muted">Step {(introSeq?.index ?? 0) + 1}/{Math.max(1, (introSeq?.steps || []).filter((s:any)=>s.enabled!==false).length)}</span>
+                  {introSeq?.status === 'running' && <span className="text-warning font-semibold">Next in {introCountdown || '-'}</span>}
+                  <span className="text-fg-muted">Mode: {graphicsMode === 'preview_take' ? 'Preview-then-Take' : 'Direct'}</span>
+                  <label className="inline-flex items-center gap-1 text-[11px] text-fg-muted"><input type="checkbox" checked={!!introSeq?.runDuringBreak} onChange={async (e)=>{ if(!matchId) return; await broadcastApi.updateIntroSequence(matchId,{ runDuringBreak: e.target.checked } as any); await refetchIntroSeq(); }} /> Run during set break</label>
+                </div>
+                <div className="text-[11px] text-fg-muted">Images: {introReady.loaded}/{introReady.total} ready {introReady.ready ? 'OK' : ''}</div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="secondary" onClick={async ()=>{ if(!matchId) return; const seq = introSeq?.steps?.length ? introSeq : await broadcastApi.getIntroSequence(matchId); await preloadIntroImages(seq?.preload || []); await broadcastApi.startIntroSequence(matchId, { regenerate: !introSeq?.steps?.length, mode: graphicsMode, runDuringBreak: !!introSeq?.runDuringBreak } as any); await refetchIntroSeq(); }}>Start</Button>
+                  <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:'prev'}); await refetchIntroSeq(); }}>Previous</Button>
+                  <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:introSeq?.status==='paused'?'resume':'pause'}); await refetchIntroSeq(); }}>{introSeq?.status==='paused'?'Resume':'Pause'}</Button>
+                  <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:'next'}); await refetchIntroSeq(); }}>Next/Skip</Button>
+                  <Button size="sm" variant="danger" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:'stop'}); await refetchIntroSeq(); }}>Stop</Button>
+                  <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.startIntroSequence(matchId,{regenerate:true, mode:graphicsMode}); await refetchIntroSeq(); }}>Regenerate Intro</Button>
+                  <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; const ctx={competitionId:(match as any)?.competitionId,divisionId:(match as any)?.divisionId,leaderCategory,team:'A'}; const steps=['leaderboard','top-scorers','fixtures'].map((id,i)=>{ const d=CUE_BOARD.find(x=>x.id===id)!; const cue=typeof d.cue==='function'?(d.cue as any)(ctx):d.cue; return { id:`rundown-${id}-${Date.now()}-${i}`, template: cue.template || 'MATCH_INTRO', payload: cue.payload || {}, durationMs: 8000, label: d.label, enabled:true }; }); await broadcastApi.updateIntroSequence(matchId,{ steps, runDuringBreak: true } as any); await refetchIntroSeq(); notify.success('League rundown loaded'); }}>Load league rundown</Button>
+                </div>
+                <div className="max-h-52 overflow-auto border border-border rounded-lg divide-y divide-border bg-surface-sunken">
+                  {(introSeq?.steps || []).map((s: any, i: number) => (
+                    <div key={s.id || i} className={cn('px-2 py-1.5 text-xs flex items-center gap-2', i === introSeq?.index ? 'bg-accent/10' : '')}>
+                      <button type="button" className={cn('w-4 h-4 rounded border', s.enabled !== false ? 'bg-accent border-accent' : 'border-border-strong')} title="Enable/disable" onClick={async ()=>{ if(!matchId||!introSeq) return; const steps=[...introSeq.steps]; steps[i]={...steps[i], enabled: steps[i].enabled===false}; await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }} />
+                      <span className="flex-1 truncate">{s.label || s.template}</span>
+                      <input className="w-16 h-7 rounded border border-border bg-surface px-1 text-xs" type="number" min={1} max={120} value={Math.round((s.durationMs||8000)/1000)} onChange={async (e)=>{ if(!matchId||!introSeq) return; const steps=[...introSeq.steps]; steps[i]={...steps[i], durationMs: Math.max(1000, Number(e.target.value||8)*1000)}; await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }} />
+                      <span className="text-fg-subtle">s</span>
+                      <button type="button" className="text-fg-muted hover:text-fg" title="Move up" onClick={async ()=>{ if(!matchId||!introSeq||i===0) return; const steps=[...introSeq.steps]; const [it]=steps.splice(i,1); steps.splice(i-1,0,it); await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }}>Up</button>
+                      <button type="button" className="text-fg-muted hover:text-fg" title="Move down" onClick={async ()=>{ if(!matchId||!introSeq||i>=introSeq.steps.length-1) return; const steps=[...introSeq.steps]; const [it]=steps.splice(i,1); steps.splice(i+1,0,it); await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }}>Dn</button>
+                      <button type="button" className="text-danger hover:text-danger" title="Remove" onClick={async ()=>{ if(!matchId||!introSeq) return; const steps=introSeq.steps.filter((_:any,idx:number)=>idx!==i); await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }}>x</button>
+                    </div>
+                  ))}
+                  {!introSeq?.steps?.length && <div className="px-2 py-3 text-xs text-fg-subtle">No rundown. Load league rundown, regenerate intro, or add cues from the cue board.</div>}
+                </div>
               </div>
-              <div className="text-[11px] text-fg-muted">Images: {introReady.loaded}/{introReady.total} ready {introReady.ready ? '• OK' : ''}</div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={async ()=>{ if(!matchId) return; const seq = introSeq?.steps?.length ? introSeq : await broadcastApi.getIntroSequence(matchId); await preloadIntroImages(seq?.preload || []); await broadcastApi.startIntroSequence(matchId, { regenerate: !introSeq?.steps?.length, mode: graphicsMode }); await refetchIntroSeq(); }}>Start</Button>
-                <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:'prev'}); await refetchIntroSeq(); }}>Previous</Button>
-                <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:introSeq?.status==='paused'?'resume':'pause'}); await refetchIntroSeq(); }}>{introSeq?.status==='paused'?'Resume':'Pause'}</Button>
-                <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:'next'}); await refetchIntroSeq(); }}>Next/Skip</Button>
-                <Button size="sm" variant="danger" onClick={async ()=>{ if(!matchId) return; await broadcastApi.controlIntroSequence(matchId,{action:'stop'}); await refetchIntroSeq(); }}>Stop</Button>
-                <Button size="sm" variant="outline" onClick={async ()=>{ if(!matchId) return; await broadcastApi.startIntroSequence(matchId,{regenerate:true, mode:graphicsMode}); await refetchIntroSeq(); }}>Regenerate</Button>
-              </div>
-              <div className="max-h-52 overflow-auto border border-border rounded-lg divide-y divide-border bg-surface-sunken">
-                {(introSeq?.steps || []).map((s: any, i: number) => (
-                  <div key={s.id || i} className={cn('px-2 py-1.5 text-xs flex items-center gap-2', i === introSeq?.index ? 'bg-accent/10' : '')}>
-                    <button type="button" className={cn('w-4 h-4 rounded border', s.enabled !== false ? 'bg-accent border-accent' : 'border-border-strong')} title="Enable/disable" onClick={async ()=>{ if(!matchId||!introSeq) return; const steps=[...introSeq.steps]; steps[i]={...steps[i], enabled: steps[i].enabled===false}; await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }} />
-                    <span className="flex-1 truncate">{s.label || s.template}</span>
-                    <input className="w-16 h-7 rounded border border-border bg-surface px-1 text-xs" type="number" min={1} max={120} value={Math.round((s.durationMs||8000)/1000)} onChange={async (e)=>{ if(!matchId||!introSeq) return; const steps=[...introSeq.steps]; steps[i]={...steps[i], durationMs: Math.max(1000, Number(e.target.value||8)*1000)}; await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }} />
-                    <span className="text-fg-subtle">s</span>
-                    <button type="button" className="text-fg-muted hover:text-fg" title="Move up" onClick={async ()=>{ if(!matchId||!introSeq||i===0) return; const steps=[...introSeq.steps]; const [it]=steps.splice(i,1); steps.splice(i-1,0,it); await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }}>↑</button>
-                    <button type="button" className="text-fg-muted hover:text-fg" title="Move down" onClick={async ()=>{ if(!matchId||!introSeq||i>=introSeq.steps.length-1) return; const steps=[...introSeq.steps]; const [it]=steps.splice(i,1); steps.splice(i+1,0,it); await broadcastApi.updateIntroSequence(matchId,{steps}); await refetchIntroSeq(); }}>↓</button>
-                  </div>
-                ))}
-                {!introSeq?.steps?.length && <div className="px-2 py-3 text-xs text-fg-subtle">No sequence generated. Click Start or Regenerate.</div>}
-              </div>
-            </div>
+            </details>
           </Card>
         </div>
       </div>
@@ -1582,15 +1873,47 @@ export const LiveControlPage: React.FC = () => {
           <div className="border-t border-border pt-2">
             <div className="font-semibold mb-1">Keyboard map</div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-1 text-fg-muted">
-              <div>Q/W: +1 Team A/B</div><div>Z: Undo last</div><div>A/K/B: Ace/Kill/Block (score tab)</div><div>1-6: Select player P1-P6 (score tab)</div><div>E: End set (when legal)</div><div>F1/F2 or !/@: Timeout A/B</div><div>1-7: Load graphic (graphics tab)</div><div>Enter: TAKE</div><div>Esc: CLEAR</div><div>O: Outputs</div><div>?: Help</div>
+              <div>Q/W: +1 Team A/B</div><div>Z: Undo last</div><div>A/K/B: Ace/Kill/Block (score tab)</div><div>1-6: Select player P1-P6 (score tab)</div><div>E: End set (when legal)</div><div>F1/F2 or !/@: Timeout A/B</div><div>1-7: Load cue board graphic (graphics tab)</div><div>Enter: TAKE</div><div>Esc: CLEAR</div><div>O: Outputs</div><div>?: Help</div>
             </div>
+            <div className="text-fg-muted mt-1">Cue board: hotkeys are shown on cue buttons; use search, recents, favorites, pin/reorder, and "Add to rundown".</div>
+          </div>
+          <div className="border-t border-border pt-2 text-fg-muted">
+            <div className="font-semibold mb-1 text-fg">Substitutions & libero</div>
+            <div>Open Sub/Libero to replace on-court players. Select OUT (P1-P6) and IN (bench), then Confirm. Double substitution can be queued. Libero replacements use the Libero tab and do not count as substitutions. After confirm, lineup/server/counters/stats update immediately; use Undo toast to revert. Configure Substitution on air in Graphics settings (Off/Auto/Ask).</div>
           </div>
           <div className="border-t border-border pt-2 text-fg-muted">
             <div className="font-semibold mb-1 text-fg">Scoring corrections</div>
             <div>-1 is a manual correction: removes one point from the selected team in the current set. It never goes below 0 and is blocked once the set is complete or pending end (use Undo end of set instead). If the last scoring event overall belongs to that team, -1 acts as a true undo of it; otherwise it records a score correction without changing rotation. Every -1 is logged.</div>
           </div>
+          <div className="border-t border-border pt-2 text-fg-muted">
+            <div className="font-semibold mb-1 text-fg">Set transitions & corrections</div>
+            <div>Set transition modes: Confirm then auto-start (default), Full auto after undo window, or Manual. After a set ends, auto-start countdown can be held/resumed/started now. Click a completed set chip in the flow bar to Reopen set or Edit score. Reopen/correct require confirmation, write audit entries, and recompute standings/stats.</div>
+          </div>
           <div className="flex justify-end"><Button variant="outline" onClick={() => setHelpDrawerOpen(false)}>Close</Button></div>
         </div>
+      </Modal>
+
+      <Modal isOpen={setMenuSet != null} onClose={() => setSetMenuSet(null)} title={setMenuSet ? `Set ${setMenuSet}` : 'Set'}>
+        <div className="space-y-3">
+          <div className="text-sm text-fg-muted">Choose an action for this completed set. Changes are audited and standings/stats will be recomputed.</div>
+          <div className="flex gap-2 flex-wrap">
+            <Button variant="outline" onClick={() => { const n = setMenuSet!; setSetMenuSet(null); void onReopenSet(n); }}>Reopen set</Button>
+            <Button variant="outline" onClick={() => { const n = setMenuSet!; const h = (match?.setHistory || []).find((s:any)=>s.number===n); setCorrectTarget({ setNumber: n, homePoints: Number(h?.scoreA ?? 0), awayPoints: Number(h?.scoreB ?? 0), reason: '', overrideRules: false }); setSetMenuSet(null); }}>Edit score</Button>
+          </div>
+          <div className="flex justify-end"><Button variant="ghost" onClick={() => setSetMenuSet(null)}>Close</Button></div>
+        </div>
+      </Modal>
+
+      <Modal isOpen={!!correctTarget} onClose={() => setCorrectTarget(null)} title={correctTarget ? `Edit Set ${correctTarget.setNumber} score` : 'Edit score'}>
+        {correctTarget && <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            <div><Label>{match?.teams?.A?.shortName || 'Home'} points</Label><Input type="number" min={0} value={correctTarget.homePoints} onChange={e=>setCorrectTarget({...correctTarget, homePoints: Number(e.target.value)||0})} /></div>
+            <div><Label>{match?.teams?.B?.shortName || 'Away'} points</Label><Input type="number" min={0} value={correctTarget.awayPoints} onChange={e=>setCorrectTarget({...correctTarget, awayPoints: Number(e.target.value)||0})} /></div>
+          </div>
+          <div><Label>Reason (required)</Label><Input value={correctTarget.reason} onChange={e=>setCorrectTarget({...correctTarget, reason: e.target.value})} placeholder="e.g. scorekeeping correction" /></div>
+          <label className="flex items-center gap-2 text-sm text-fg-muted"><input type="checkbox" checked={!!correctTarget.overrideRules} onChange={e=>setCorrectTarget({...correctTarget, overrideRules: e.target.checked})} /> Override target/two-point rule (requires reason)</label>
+          <div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setCorrectTarget(null)}>Cancel</Button><Button variant="primary" onClick={()=>void onCorrectSetScore()} disabled={!correctTarget.reason.trim()}>Save correction</Button></div>
+        </div>}
       </Modal>
 
       <OutputsPanel open={outputsOpen} onClose={()=>setOutputsOpen(false)} matchId={matchId} court={match?.court} />

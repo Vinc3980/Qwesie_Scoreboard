@@ -18,6 +18,10 @@ function makeMatch(overrides: any = {}) {
     timeoutsPerSet: 2,
     substitutionsPerSet: 6,
     confirmSetEnd: true,
+    playAllSets: false,
+    setsToPlay: 5,
+    setPointsConfig: null,
+    tiebreakByTotalPoints: true,
     homeTeamName: 'Home',
     awayTeamName: 'Away',
     setsWonHome: 0,
@@ -118,5 +122,30 @@ describe('Match day flow - service', () => {
     await MatchService.startSet('m1', { setNumber: 2, servingSide: 'A' });
     expect(tx.match.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'LIVE', currentSetNumber: 2, servingSide: 'HOME' }) }));
     expect(tx.matchSet.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'LIVE', servingSide: 'HOME', pendingEnd: false }) }));
+  });
+
+  it('play-all-3: 2-0 does not complete match; moves to set 3', async () => {
+    const match = makeMatch({
+      bestOfSets: 3, setsToWin: 2, playAllSets: true, setsToPlay: 3,
+      currentSetNumber: 2, setsWonHome: 1, setsWonAway: 0,
+      sets: [
+        { id: 's1', matchId: 'm1', setNumber: 1, homePoints: 25, awayPoints: 20, targetPoints: 25, minDifference: 2, status: 'COMPLETED', pendingEnd: false, winnerSide: 'HOME', servingSide: 'HOME' },
+        { id: 's2', matchId: 'm1', setNumber: 2, homePoints: 25, awayPoints: 18, targetPoints: 25, minDifference: 2, status: 'LIVE', pendingEnd: true, winnerSide: null, servingSide: 'HOME' },
+        { id: 's3', matchId: 'm1', setNumber: 3, homePoints: 0, awayPoints: 0, targetPoints: 15, minDifference: 2, status: 'READY', pendingEnd: false, winnerSide: null, servingSide: 'HOME' },
+      ],
+    });
+    const tx: any = {
+      match: { findUnique: vi.fn().mockResolvedValue(match), update: vi.fn().mockResolvedValue({}) },
+      matchSet: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({}) },
+      matchEvent: { create: vi.fn().mockResolvedValue({}) },
+    };
+    vi.spyOn(prisma, '$transaction').mockImplementation(async (fn: any) => fn(tx));
+    vi.spyOn(MatchService as any, 'bumpRevision').mockResolvedValue(undefined);
+    vi.spyOn(MatchService as any, 'createEvent').mockResolvedValue(undefined);
+    vi.spyOn(MatchService as any, 'ensureDefaultLineupForSet').mockResolvedValue(undefined);
+    vi.spyOn(MatchService as any, 'emitAndGet').mockResolvedValue({ id: 'm1' } as any);
+
+    await MatchService.endSet('m1');
+    expect(tx.match.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'BETWEEN_SETS', currentSetNumber: 3, setsWonHome: 2, setsWonAway: 0 }) }));
   });
 });

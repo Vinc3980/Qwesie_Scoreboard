@@ -40,6 +40,27 @@ export const substitutionMutationSchema = z.object({
   }
 });
 
+export const setServerSchema = z.object({
+  team: teamIdSchema,
+  reason: z.string().max(200).optional(),
+  clientEventId: z.string().max(80).optional(),
+});
+
+export const rotateTeamSchema = z.object({
+  team: teamIdSchema,
+  direction: z.enum(['clockwise', 'counter-clockwise']).optional().default('clockwise'),
+  reason: z.string().max(200).optional(),
+  clientEventId: z.string().max(80).optional(),
+});
+
+export const swapPositionsSchema = z.object({
+  team: teamIdSchema,
+  posA: z.number().int().min(1).max(6),
+  posB: z.number().int().min(1).max(6),
+  reason: z.string().max(200).optional(),
+  clientEventId: z.string().max(80).optional(),
+}).refine((d) => d.posA !== d.posB, { message: 'posA and posB must differ' });
+
 export const undoMutationSchema = z.object({
   clientEventId: z.string().max(80).optional(),
 });
@@ -49,7 +70,13 @@ export const eventAttributionSchema = z.object({
   assistPlayerId: z.string().nullable().optional(),
 });
 
-const rulesetSchema = z.enum(['FIVB_BO5', 'BO3', 'CUSTOM']).optional();
+const setPointRuleSchema = z.object({
+  points: z.number().int().min(1).max(50),
+  minDiff: z.number().int().min(1).max(10),
+});
+
+const rulesetSchema = z.enum(['FIVB_BO5', 'BO3', 'PLAY_ALL_3', 'CUSTOM']).optional();
+const setTransitionModeSchema = z.enum(['CONFIRM_THEN_AUTO', 'FULL_AUTO', 'MANUAL']).optional();
 
 export const matchSetupSchema = z.object({
   homeTeamId: z.string().optional(),
@@ -60,6 +87,7 @@ export const matchSetupSchema = z.object({
   team_b: z.string().max(60).optional(), // legacy
   tournament: z.string().max(120).optional(), // legacy/display
   division: z.string().max(60).optional(),
+  divisionId: z.string().optional(),
   court: z.string().max(40).optional(),
   venueType: z.string().max(30).optional(),
   match_no: z.string().max(20).optional(),
@@ -73,7 +101,17 @@ export const matchSetupSchema = z.object({
   minPointDifference: z.number().int().min(1).max(10).optional(),
   timeoutsPerSet: z.number().int().min(0).max(5).optional(),
   substitutionsPerSet: z.number().int().min(0).max(20).optional(),
+  substitutionPairing: z.enum(['lenient', 'fivb']).optional(),
+  liberoMayServe: z.boolean().optional(),
   confirmSetEnd: z.boolean().optional(),
+  setTransitionMode: setTransitionModeSchema,
+  breakDurationSeconds: z.number().int().min(0).max(3600).optional(),
+  autoStartNextSet: z.boolean().optional(),
+  setEndUndoWindowSeconds: z.number().int().min(0).max(30).optional(),
+  playAllSets: z.boolean().optional(),
+  setsToPlay: z.number().int().min(1).max(7).optional(),
+  setPoints: z.array(setPointRuleSchema).min(1).max(7).optional(),
+  tiebreakByTotalPoints: z.boolean().optional(),
   referee1: z.string().max(80).optional(),
   referee2: z.string().max(80).optional(),
 });

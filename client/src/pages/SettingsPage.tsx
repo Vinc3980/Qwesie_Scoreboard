@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
@@ -7,20 +8,30 @@ import { Input, Label, Select } from '../components/ui/Input.js';
 import { Modal } from '../components/ui/Modal.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { useNotification } from '../contexts/NotificationContext.js';
-import { authApi } from '../services/api.js';
+import { authApi, venuesApi, courtsApi } from '../services/api.js';
 import { Shield, Server, Sliders, Palette, KeyRound, LogOut, Eye, EyeOff, Save, Tv, Image as ImageIcon } from 'lucide-react';
 import { getStoredTheme, setTheme, subscribeTheme, type ThemeMode } from '../utils/theme.js';
 
 const SETTINGS_KEY = 'qwesie.settings.defaults';
 
+export type SetPointDefault = { points: number; minDiff: number };
+export type SetTransitionMode = 'CONFIRM_THEN_AUTO' | 'FULL_AUTO' | 'MANUAL';
 export type MatchDefaults = {
-  ruleset: 'BO5_25_15' | 'BO3_25_15' | 'BO5_25_25' | 'CUSTOM';
+  ruleset: 'BO5_25_15' | 'BO3_25_15' | 'BO5_25_25' | 'PLAY_ALL_3' | 'CUSTOM';
   bestOfSets: number;
   regularSetPoints: number;
   finalSetPoints: number;
   timeoutsPerSet: number;
   substitutionsPerSet: number;
   confirmSetEnd: boolean;
+  setTransitionMode: SetTransitionMode;
+  breakDurationSeconds: number;
+  autoStartNextSet: boolean;
+  setEndUndoWindowSeconds: number;
+  playAllSets: boolean;
+  setsToPlay: number;
+  setPoints: SetPointDefault[];
+  tiebreakByTotalPoints: boolean;
   autoSequenceAfterSetEnd: boolean;
   autoSequenceResultSeconds: number;
   defaultCourt: string;
@@ -49,6 +60,14 @@ export const defaultSettings: AppDefaults = {
     timeoutsPerSet: 2,
     substitutionsPerSet: 6,
     confirmSetEnd: true,
+    setTransitionMode: 'MANUAL',
+    breakDurationSeconds: 180,
+    autoStartNextSet: true,
+    setEndUndoWindowSeconds: 5,
+    playAllSets: false,
+    setsToPlay: 5,
+    setPoints: [{ points: 25, minDiff: 2 }, { points: 25, minDiff: 2 }, { points: 25, minDiff: 2 }, { points: 25, minDiff: 2 }, { points: 15, minDiff: 2 }],
+    tiebreakByTotalPoints: true,
     autoSequenceAfterSetEnd: true,
     autoSequenceResultSeconds: 8,
     defaultCourt: '1',
@@ -95,6 +114,40 @@ function strengthInfo(pw: string) {
   return { score, label: labels[score] || labels[0], color: colors[score] || colors[0] };
 }
 
+const VenuesCourtsCard: React.FC = () => {
+  const notify = useNotification();
+  const qc = useQueryClient();
+  const venuesQ = useQuery({ queryKey: ['venues'], queryFn: venuesApi.list });
+  const courtsQ = useQuery({ queryKey: ['courts'], queryFn: courtsApi.list });
+  const [venueName, setVenueName] = useState('');
+  const [courtName, setCourtName] = useState('');
+  const [courtVenueId, setCourtVenueId] = useState('');
+  const venues = venuesQ.data || [];
+  const courts = courtsQ.data || [];
+  const addVenue = useMutation({ mutationFn: () => venuesApi.create({ name: venueName }), onSuccess: () => { setVenueName(''); qc.invalidateQueries({ queryKey: ['venues'] }); qc.invalidateQueries({ queryKey: ['courts'] }); }, onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message) });
+  const addCourt = useMutation({ mutationFn: () => courtsApi.create({ name: courtName, venueId: courtVenueId || null }), onSuccess: () => { setCourtName(''); qc.invalidateQueries({ queryKey: ['courts'] }); qc.invalidateQueries({ queryKey: ['venues'] }); }, onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message) });
+  const toggleCourt = useMutation({ mutationFn: (c: any) => courtsApi.update(c.id, { active: !c.active }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['courts'] }); qc.invalidateQueries({ queryKey: ['venues'] }); } });
+  return (
+    <Card>
+      <CardHeader><CardTitle>Venues &amp; Courts</CardTitle></CardHeader>
+      <div className="space-y-3">
+        <div className="flex gap-2"><Input value={venueName} onChange={e => setVenueName(e.target.value)} placeholder="New venue name" /><Button size="sm" variant="outline" onClick={() => venueName.trim() && addVenue.mutate()} isLoading={addVenue.isPending}>Add venue</Button></div>
+        <div className="flex gap-2"><Input value={courtName} onChange={e => setCourtName(e.target.value)} placeholder="New court name" /><Select value={courtVenueId} onChange={e => setCourtVenueId(e.target.value)}><option value="">No venue</option>{venues.map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select><Button size="sm" variant="outline" onClick={() => courtName.trim() && addCourt.mutate()} isLoading={addCourt.isPending}>Add court</Button></div>
+        <div className="max-h-56 overflow-auto text-xs space-y-1">
+          {courts.map((c: any) => (
+            <div key={c.id} className="flex items-center gap-2 border-b border-border/50 py-1">
+              <span className="flex-1">{c.venue?.name ? `${c.venue.name} — ` : ''}{c.name}</span>
+              <span className={c.active ? 'text-success' : 'text-fg-muted'}>{c.active ? 'Active' : 'Inactive'}</span>
+              <Button size="sm" variant="ghost" onClick={() => toggleCourt.mutate(c)}>{c.active ? 'Deactivate' : 'Activate'}</Button>
+            </div>
+          ))}
+          {courts.length === 0 && <div className="text-fg-muted">No courts defined.</div>}
+        </div>
+      </div>
+    </Card>
+  );
+};
+
 export const SettingsPage: React.FC = () => {
   const { user, logout, logoutAll } = useAuth();
   const notify = useNotification();
@@ -121,9 +174,10 @@ export const SettingsPage: React.FC = () => {
   };
 
   const applyRuleset = (ruleset: MatchDefaults['ruleset']) => {
-    if (ruleset === 'BO5_25_15') update('match', { ruleset, bestOfSets: 5, regularSetPoints: 25, finalSetPoints: 15 });
-    else if (ruleset === 'BO3_25_15') update('match', { ruleset, bestOfSets: 3, regularSetPoints: 25, finalSetPoints: 15 });
-    else if (ruleset === 'BO5_25_25') update('match', { ruleset, bestOfSets: 5, regularSetPoints: 25, finalSetPoints: 25 });
+    if (ruleset === 'BO5_25_15') update('match', { ruleset, bestOfSets: 5, regularSetPoints: 25, finalSetPoints: 15, playAllSets: false, setsToPlay: 5, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}] });
+    else if (ruleset === 'BO3_25_15') update('match', { ruleset, bestOfSets: 3, regularSetPoints: 25, finalSetPoints: 15, playAllSets: false, setsToPlay: 3, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}] });
+    else if (ruleset === 'BO5_25_25') update('match', { ruleset, bestOfSets: 5, regularSetPoints: 25, finalSetPoints: 25, playAllSets: false, setsToPlay: 5, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2}] });
+    else if (ruleset === 'PLAY_ALL_3') update('match', { ruleset, bestOfSets: 3, regularSetPoints: 25, finalSetPoints: 15, playAllSets: true, setsToPlay: 3, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}], tiebreakByTotalPoints: true });
     else update('match', { ruleset });
   };
 
@@ -210,21 +264,40 @@ export const SettingsPage: React.FC = () => {
                 <option value="BO5_25_15">Best of 5 · 25 pts (Set 5: 15) · Win by 2</option>
                 <option value="BO3_25_15">Best of 3 · 25 pts (Set 3: 15) · Win by 2</option>
                 <option value="BO5_25_25">Best of 5 · 25 pts (all sets) · Win by 2</option>
+                <option value="PLAY_ALL_3">Play all 3 sets</option>
                 <option value="CUSTOM">Custom</option>
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <div><Label>Best of sets</Label><Input type="number" min={1} max={7} value={settings.match.bestOfSets} onChange={e=>update('match', { bestOfSets: Number(e.target.value)||5, ruleset: 'CUSTOM' })} className="num-tabular tabular-nums" /></div>
+              <div><Label>Best of sets</Label><Input type="number" min={1} max={7} value={settings.match.bestOfSets} onChange={e=>{ const n=Number(e.target.value)||5; const sp=Array.from({length:n},(_,i)=>settings.match.setPoints?.[i]||{points:i+1===n?settings.match.finalSetPoints:settings.match.regularSetPoints,minDiff:2}); update('match', { bestOfSets: n, setsToPlay: settings.match.playAllSets ? n : settings.match.setsToPlay, setPoints: sp, ruleset: 'CUSTOM' }); }} className="num-tabular tabular-nums" /></div>
               <div><Label>Default court</Label><Input value={settings.match.defaultCourt} onChange={e=>update('match', { defaultCourt: e.target.value })} placeholder="1" /></div>
               <div><Label>Regular set points</Label><Input type="number" min={1} value={settings.match.regularSetPoints} onChange={e=>update('match', { regularSetPoints: Number(e.target.value)||25, ruleset: 'CUSTOM' })} className="num-tabular tabular-nums" /></div>
               <div><Label>Final set points</Label><Input type="number" min={1} value={settings.match.finalSetPoints} onChange={e=>update('match', { finalSetPoints: Number(e.target.value)||15, ruleset: 'CUSTOM' })} className="num-tabular tabular-nums" /></div>
               <div><Label>Timeouts / set</Label><Input type="number" min={0} value={settings.match.timeoutsPerSet} onChange={e=>update('match', { timeoutsPerSet: Number(e.target.value)||0 })} className="num-tabular tabular-nums" /></div>
               <div><Label>Substitutions / set</Label><Input type="number" min={0} value={settings.match.substitutionsPerSet} onChange={e=>update('match', { substitutionsPerSet: Number(e.target.value)||0 })} className="num-tabular tabular-nums" /></div>
-              <div><Label>End set confirmation</Label><Select value={String(settings.match.confirmSetEnd !== false)} onChange={e=>update('match', { confirmSetEnd: e.target.value === 'true' })}><option value="true">Confirm before ending set</option><option value="false">Auto-end at winning score</option></Select></div>
+              <div><Label>Play all sets</Label><Select value={String(!!settings.match.playAllSets)} onChange={e=>{ const on=e.target.value==='true'; const n=on ? (settings.match.setsToPlay||settings.match.bestOfSets||3) : (settings.match.bestOfSets||5); const sp=Array.from({length:n},(_,i)=>settings.match.setPoints?.[i]||{points:i+1===n?settings.match.finalSetPoints:settings.match.regularSetPoints,minDiff:2}); update('match', { playAllSets:on, setsToPlay:n, bestOfSets:n, setPoints: sp, ruleset:'CUSTOM' }); }}><option value="false">No</option><option value="true">Yes</option></Select></div>
+              <div><Label>Sets to play</Label><Input type="number" min={1} max={7} value={settings.match.setsToPlay} onChange={e=>{ const n=Number(e.target.value)||3; const sp=Array.from({length:n},(_,i)=>settings.match.setPoints?.[i]||{points:i+1===n?settings.match.finalSetPoints:settings.match.regularSetPoints,minDiff:2}); update('match', { setsToPlay:n, bestOfSets:n, setPoints: sp, ruleset:'CUSTOM' }); }} className="num-tabular tabular-nums" /></div>
+              <div><Label>Tiebreak by total points</Label><Select value={String(settings.match.tiebreakByTotalPoints !== false)} onChange={e=>update('match', { tiebreakByTotalPoints: e.target.value==='true', ruleset:'CUSTOM' })}><option value="true">Yes</option><option value="false">No</option></Select></div>
+              <div><Label>Set transition mode</Label><Select value={settings.match.setTransitionMode || (settings.match.confirmSetEnd === false ? 'FULL_AUTO' : 'CONFIRM_THEN_AUTO')} onChange={e=>{ const m=e.target.value as SetTransitionMode; update('match', { setTransitionMode: m, confirmSetEnd: m !== 'FULL_AUTO' }); }}><option value="CONFIRM_THEN_AUTO">Confirm, then auto-start next set</option><option value="FULL_AUTO">Auto-end after undo window</option><option value="MANUAL">Manual (End Set / Start Set)</option></Select></div>
+              <div><Label>Break length (seconds)</Label><Input type="number" min={0} max={3600} value={settings.match.breakDurationSeconds ?? 180} onChange={e=>update('match', { breakDurationSeconds: Math.max(0, Math.min(3600, Number(e.target.value)||0)) })} className="num-tabular tabular-nums" /></div>
+              <div><Label>Auto-start next set when break ends</Label><Select value={String(settings.match.autoStartNextSet !== false)} onChange={e=>update('match', { autoStartNextSet: e.target.value === 'true' })}><option value="true">On</option><option value="false">Off (Hold)</option></Select></div>
+              <div><Label>Full-auto undo window (seconds)</Label><Input type="number" min={0} max={30} value={settings.match.setEndUndoWindowSeconds ?? 5} onChange={e=>update('match', { setEndUndoWindowSeconds: Math.max(0, Math.min(30, Number(e.target.value)||0)) })} className="num-tabular tabular-nums" /></div>
               <div><Label>Auto-sequence after set end</Label><Select value={String(settings.match.autoSequenceAfterSetEnd !== false)} onChange={e=>update('match', { autoSequenceAfterSetEnd: e.target.value === 'true' })}><option value="true">On: show Set Result, then break slate</option><option value="false">Off: operator controls graphics manually</option></Select></div>
               <div><Label>Set result hold (seconds)</Label><Input type="number" min={3} max={30} value={settings.match.autoSequenceResultSeconds ?? 8} onChange={e=>update('match', { autoSequenceResultSeconds: Math.max(3, Math.min(30, Number(e.target.value)||8)) })} className="num-tabular tabular-nums" /></div>
             </div>
-            <p className="text-xs text-fg-subtle">Applied as defaults for new matches (where supported) and operator reference. Auto-sequence shows Set Result, then break slate countdown. Win by 2.</p>
+            <div>
+              <Label>Points per set</Label>
+              <div className="space-y-2 mt-1">
+                {(settings.match.setPoints || []).slice(0, settings.match.playAllSets ? settings.match.setsToPlay : settings.match.bestOfSets).map((sp, idx) => (
+                  <div key={idx} className="grid grid-cols-[70px_1fr_1fr] gap-2 items-center">
+                    <div className="text-xs text-fg-muted">Set {idx+1}</div>
+                    <Input type="number" min={1} max={50} value={sp.points} onChange={e=>{ const next=[...(settings.match.setPoints||[])]; next[idx]={...(next[idx]||{points:25,minDiff:2}), points:Number(e.target.value)||25}; update('match', { setPoints: next, ruleset:'CUSTOM' }); }} className="num-tabular tabular-nums" />
+                    <Input type="number" min={1} max={10} value={sp.minDiff} onChange={e=>{ const next=[...(settings.match.setPoints||[])]; next[idx]={...(next[idx]||{points:25,minDiff:2}), minDiff:Number(e.target.value)||2}; update('match', { setPoints: next, ruleset:'CUSTOM' }); }} className="num-tabular tabular-nums" />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <p className="text-xs text-fg-subtle">Applied as defaults for new matches (where supported) and operator reference. Play-all formats keep all sets and decide winner by sets won, then total points if configured.</p>
           </div>
         </Card>
 
@@ -262,6 +335,8 @@ export const SettingsPage: React.FC = () => {
             {dirty && <div className="text-xs text-warning">Unsaved changes</div>}
           </div>
         </Card>
+
+        <VenuesCourtsCard />
       </div>
 
       <Modal isOpen={pwOpen} onClose={() => !pwBusy && setPwOpen(false)} title="Change password">

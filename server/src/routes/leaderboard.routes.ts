@@ -19,6 +19,9 @@ leaderboardRouter.post('/themes', scorer, LeaderboardController.createTheme);
 leaderboardRouter.put('/themes/:id', scorer, LeaderboardController.updateTheme);
 leaderboardRouter.delete('/themes/:id', scorer, LeaderboardController.deleteTheme);
 leaderboardRouter.get('/competition/:competitionId/players', LeaderboardController.playerLeaderboard);
+leaderboardRouter.get('/competition/:competitionId/performance-config', LeaderboardController.performanceConfig);
+leaderboardRouter.put('/competition/:competitionId/performance-config', scorer, LeaderboardController.savePerformanceConfig);
+leaderboardRouter.get('/match/:matchId/player-of-the-match', LeaderboardController.playerOfTheMatch);
 leaderboardRouter.get('/competition/:competitionId/combined', LeaderboardController.combined);
 
 publicLeaderboardRouter.get('/themes', LeaderboardController.listThemes);
@@ -26,4 +29,6 @@ publicLeaderboardRouter.get('/themes/resolve', LeaderboardController.resolveThem
 publicLeaderboardRouter.get('/themes/:id', LeaderboardController.getTheme);
 publicLeaderboardRouter.get('/themes/:id/export', LeaderboardController.exportTheme);
 publicLeaderboardRouter.get('/competition/:competitionId/players', LeaderboardController.playerLeaderboard);
+publicLeaderboardRouter.get('/competition/:competitionId/performance-config', LeaderboardController.performanceConfig);
+publicLeaderboardRouter.get('/match/:matchId/player-of-the-match', LeaderboardController.playerOfTheMatch);
 publicLeaderboardRouter.get('/competition/:competitionId/combined', LeaderboardController.combined);

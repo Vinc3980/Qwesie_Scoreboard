@@ -280,6 +280,7 @@ async function start() {
       startBackupScheduler();
       startKeepWarm();
       void import('./services/broadcast.service.js').then(m => m.recoverBroadcastTimers?.()).catch((e) => logger.warn(`Broadcast recovery skipped: ${(e as Error)?.message || e}`));
+      void import('./services/match.service.js').then((m: any) => m.MatchService?.recoverNextSetAutoStarts?.()).catch((e) => logger.warn(`Auto-start recovery skipped: ${(e as Error)?.message || e}`));
     });
   } catch (error) {
     logger.error('Fatal server startup error:', error);
