@@ -269,6 +269,11 @@ export const matchApi = {
     return res.data.data;
   },
 
+  delete: async (matchId: string): Promise<{ id: string }> => {
+    const res = await apiClient.delete<ApiResponse<{ id: string }>>(`/matches/${matchId}`);
+    return res.data.data;
+  },
+
   archiveTestMatches: async (matchIds?: string[]): Promise<{ archived: string[]; skipped: string[] }> => {
     const res = await apiClient.post<ApiResponse<{ archived: string[]; skipped: string[] }>>('/matches/archive-tests', { matchIds });
     return res.data.data;

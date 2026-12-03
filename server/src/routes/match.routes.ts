@@ -41,6 +41,7 @@ matchRouter.post('/', scorer, validate(matchSetupSchema), MatchController.create
 matchRouter.post('/archive-tests', scorer, MatchController.archiveTestMatches);
 matchRouter.post('/:id/go-live', scorer, MatchController.goLive);
 matchRouter.post('/:id/reset', scorer, MatchController.resetMatch);
+matchRouter.delete('/:id', scorer, MatchController.deleteMatch);
 matchRouter.put('/:id/roster/:side', scorer, validate(rosterReplaceSchema), MatchController.putRoster);
 matchRouter.post('/:id/roster/:side/copy-from/:otherMatchId', scorer, MatchController.copyRoster);
 matchRouter.put('/:id/lineup/:side/:setNumber', scorer, validate(lineupSetSchema), MatchController.putLineup);

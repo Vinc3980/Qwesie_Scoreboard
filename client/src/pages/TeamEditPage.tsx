@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useBlocker } from 'react-router-dom';
-import { ArrowLeft, Save } from 'lucide-react';
+import { ArrowLeft, Save, Trash2 } from 'lucide-react';
 import { teamsApi, competitionsApi } from '../services/api.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
@@ -96,6 +96,12 @@ export const TeamEditPage: React.FC = () => {
     onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
   });
 
+  const deleteMut = useMutation({
+    mutationFn: async () => { if (!id) return; await teamsApi.remove(id); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['teams'] }); notify.success('Team deleted'); setDirty(false); navigate('/teams'); },
+    onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
+  });
+
   const runBulk = async (dryRun: boolean) => {
     if (!id) return notify.error('Save team first');
     try { const res = await teamsApi.bulkPlayers(id, { text: bulkText, dryRun }); setBulkPreview(res.parsed || res); if (!dryRun) { notify.success(`Imported ${res.createdCount || 0} players`); qc.invalidateQueries({ queryKey: ['team', id] }); setBulkText(''); } } catch (e: any) { notify.error(e?.response?.data?.error?.message || e.message); }
@@ -175,6 +181,7 @@ export const TeamEditPage: React.FC = () => {
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
           <div className="text-xs text-fg-muted">{dirty ? 'Unsaved changes' : 'All changes saved'}</div>
           <div className="flex gap-2">
+            {!isNew && <Button variant="danger" onClick={() => { if (confirm('Delete this team? This cannot be undone.')) deleteMut.mutate(); }} isLoading={deleteMut.isPending}><Trash2 className="w-4 h-4" />Delete</Button>}
             <Button variant="outline" onClick={() => navigate('/teams')}>Cancel</Button>
             <Button variant="primary" onClick={() => saveMut.mutate()} isLoading={saveMut.isPending} disabled={!form.name.trim()}><Save className="w-4 h-4" />Save</Button>
           </div>

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePollingFallback } from '../hooks/useSocketHealthy.js';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Search, SlidersHorizontal, Play, Calendar, MapPin, ClipboardList, Edit3, Rocket, CheckCircle2, Clock3, AlertTriangle, Archive, RotateCcw } from 'lucide-react';
+import { Plus, Search, SlidersHorizontal, Play, Calendar, MapPin, ClipboardList, Edit3, Rocket, CheckCircle2, Clock3, AlertTriangle, Archive, RotateCcw, Trash2 } from 'lucide-react';
 import { matchApi } from '../services/api.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
@@ -67,6 +67,11 @@ export const MatchesPage: React.FC = () => {
     mutationFn: (id: string) => matchApi.resetMatch(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['matches'] }); notify.success('Match reset to 0-0'); setResetTarget(null); },
     onError: (e: any) => notify.error(e?.message || 'Failed to reset match'),
+  });
+  const deleteMatch = useMutation({
+    mutationFn: (id: string) => matchApi.delete(id),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['matches'] }); notify.success('Match deleted'); },
+    onError: (e: any) => notify.error(e?.message || 'Failed to delete match'),
   });
 
   const archiveTests = useMutation({
@@ -153,6 +158,7 @@ export const MatchesPage: React.FC = () => {
                   <div className="flex items-center gap-2 shrink-0 flex-wrap">
                     <Button variant="secondary" size="sm" onClick={() => navigate(`/matches/${m.id}/setup`)}><Edit3 className="w-4 h-4" /> {action.kind === 'goLive' ? 'Finish setup' : 'Edit setup'}</Button>
                     {m.status !== 'LIVE' && <Button variant="outline" size="sm" onClick={() => setResetTarget(m)}><RotateCcw className="w-4 h-4" /> Reset</Button>}
+                    <Button variant="danger" size="sm" isLoading={deleteMatch.isPending} onClick={() => { if (confirm(`Delete match #${m.match_no || ''}? This cannot be undone.`)) deleteMatch.mutate(m.id); }}><Trash2 className="w-4 h-4" /> Delete</Button>
                     <Button variant="primary" size="sm" onClick={onPrimary} isLoading={goLive.isPending && action.kind === 'goLive'}>{primaryIcon} {action.label}</Button>
                   </div>
                 </div>

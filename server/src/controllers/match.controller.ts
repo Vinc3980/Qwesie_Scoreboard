@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { MatchService } from '../services/match.service.js';
+import { prisma } from '../config/database.js';
 import { ApiResponse, MatchStatus, MutationAck } from '@qwesie/shared';
 
 function buildAck(state: any, body: any): MutationAck {
@@ -326,6 +327,19 @@ export class MatchController {
     try {
       const state = await MatchService.resetMatch(req.params.id);
       sendState(res, state, 'Match reset to 0-0', buildAck(state, req.body));
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async deleteMatch(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = req.params.id;
+      const existing = await prisma.match.findUnique({ where: { id }, select: { id: true } });
+      if (!existing) { res.status(404).json({ success: false, error: { message: 'Match not found' }, timestamp: new Date().toISOString() }); return; }
+      await prisma.match.delete({ where: { id } });
+      const response: ApiResponse = { success: true, data: { id }, message: 'Match deleted', timestamp: new Date().toISOString() };
+      res.json(response);
     } catch (error) {
       next(error);
     }
