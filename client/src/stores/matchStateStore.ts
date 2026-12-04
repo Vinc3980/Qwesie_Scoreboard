@@ -5,7 +5,8 @@ import { MatchState, MatchStatePatch, applyMatchStatePatch, TeamId } from '@qwes
  *
  * Invariants
  *  - `serverState` is the newest snapshot seen from the server, chosen by
- *    revision. Anything with a lower revision is dropped, never displayed.
+ *    revision. Anything with a lower revision is dropped, and an equal
+ *    revision is treated as a duplicate (the existing object is kept).
  *  - `pendingOps` are taps that have not been acknowledged yet. The displayed
  *    state is `serverState` with those ops re-applied on top.
  *  - An op leaves `pendingOps` only when the server acknowledges it (explicit
@@ -79,7 +80,19 @@ function revisionOf(state: MatchState | null | undefined): number | null {
   return Number((state as any).revision ?? 0);
 }
 
-/** Accept a full state iff its revision is not older than the current one. */
+/**
+ * Accept a full state only when it is strictly newer than the current one.
+ *
+ * Equal revisions are duplicates: socket echoes, focus refetches and poll
+ * responses all rebuild `server_time`/`perf` on the server, so they are fresh
+ * objects carrying exactly the same match data. Replacing the stored snapshot
+ * with one of those makes `useMatch` mirror the display back into the query
+ * cache, then seed the old cached object back into the store, forever
+ * ("Maximum update depth exceeded", React #185).
+ *
+ * Acknowledgements are still applied for equal revisions: only the state
+ * identity is kept, never replaced.
+ */
 export function ingestState(
   snapshot: MatchStoreSnapshot,
   incoming: MatchState | null | undefined,
@@ -91,6 +104,12 @@ export function ingestState(
   const currentRev = revisionOf(snapshot.serverState);
   const incomingRev = revisionOf(incoming)!;
   if (currentRev !== null && incomingRev < currentRev) return snapshot;
+
+  if (currentRev !== null && incomingRev === currentRev) {
+    const ids = clientEventIdsInState(incoming);
+    for (const id of ackedClientEventIds) if (id) ids.add(String(id));
+    return ids.size ? removePending(snapshot, ids) : snapshot;
+  }
 
   const ids = clientEventIdsInState(incoming);
   for (const id of ackedClientEventIds) if (id) ids.add(String(id));

@@ -58,6 +58,23 @@ describe('matchStateStore', () => {
     expect(s.pendingOps[0].team).toBe('A');
   });
 
+  it('keeps the existing snapshot for an equal-revision duplicate object', () => {
+    const first = mkState({ revision: 7 });
+    let s = ingestState(createSnapshot(), first);
+    const before = s;
+    s = ingestState(s, JSON.parse(JSON.stringify(first)));
+    expect(s).toBe(before);
+  });
+
+  it('applies acknowledgements from an equal-revision state without replacing it', () => {
+    let s = ingestState(createSnapshot(), mkState({ revision: 3 }));
+    s = enqueueOp(s, op({ clientEventId: 'ack-me' }));
+    const serverState = s.serverState;
+    s = ingestState(s, JSON.parse(JSON.stringify(s.serverState)), ['ack-me']);
+    expect(s.serverState).toBe(serverState);
+    expect(pendingCount(s)).toBe(0);
+  });
+
   it('removes failed op and rebuilds display from server snapshot', () => {
     let s = createSnapshot();
     s = ingestState(s, mkState({ revision: 1, teams: { A: { id:'ta', score: 10 }, B:{ id:'tb', score: 8 } }, set_scores: { A:[10,0,0,0,0], B:[8,0,0,0,0] } }));
