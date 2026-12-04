@@ -361,7 +361,7 @@ export const MatchSetupWizardPage: React.FC = () => {
   useEffect(() => { setRowIssues(prev => ({ ...prev, A: validateRosterRows(homeRows, 'A').issuesByRow })); }, [homeRows]);
   useEffect(() => { setRowIssues(prev => ({ ...prev, B: validateRosterRows(awayRows, 'B').issuesByRow })); }, [awayRows]);
 
-  const ensureDraft = async (opts?: { skipConflictCheck?: boolean }) => {
+  const ensureDraft = async (opts?: { skipConflictCheck?: boolean; navigateAfter?: boolean }) => {
     if (matchId) return matchId;
     if (!opts?.skipConflictCheck && form.court) {
       try {
@@ -405,7 +405,9 @@ export const MatchSetupWizardPage: React.FC = () => {
     const matchNo = created?.match_no || (created as any)?.matchNumber || form.match_no || 'new';
     setMatchId(newId);
     setCurrentMatchId(newId, { explicit: true });
-    navigate(`/matches/${newId}/setup`, { replace: true });
+    if (opts?.navigateAfter !== false) {
+      navigate(`/matches/${newId}/setup?step=${step}`, { replace: true });
+    }
     qc.invalidateQueries({ queryKey: ['matches'] });
     notify.success(`Match #${matchNo} is now current`);
     return newId;
@@ -485,7 +487,7 @@ export const MatchSetupWizardPage: React.FC = () => {
     try { await rosterApi.copyFrom(matchId, side, other.id); const r = await rosterApi.get(matchId, side); applyRosterRows(side, r); notify.success('Roster copied from last match'); qc.invalidateQueries({queryKey:['readiness',matchId]}); } catch(e:any){ notify.error(formatApiError(e)); }
   };
 
-  const saveRoster = async (side: 'A'|'B') => {
+  const saveRoster = async (side: 'A'|'B', opts?: { skipNavigate?: boolean }) => {
     const rows = side==='A'?homeRows:awayRows;
     const validation = validateRosterRows(rows, side, { forSave: true });
     setRowIssues(prev => ({ ...prev, [side]: validation.issuesByRow }));
@@ -494,11 +496,17 @@ export const MatchSetupWizardPage: React.FC = () => {
       return;
     }
     try {
-      const id = await ensureDraft();
+      const wasNew = !matchId;
+      const id = await ensureDraft({ navigateAfter: false });
       const entries = buildRosterPayload(rows);
       await rosterApi.replace(id, side, entries as any);
-      const r = await rosterApi.get(id, side); applyRosterRows(side, r);
+      if (wasNew && !opts?.skipNavigate) {
+        navigate(`/matches/${id}/setup?step=${step}`, { replace: true });
+      }
+      const r = await rosterApi.get(id, side).catch(() => null);
+      if (r) applyRosterRows(side, r);
       notify.success(`${sideLabel(side)} roster saved`); qc.invalidateQueries({queryKey:['readiness',id]});
+      return id;
     } catch(e:any){
       notify.error(formatApiError(e, { sideLabel: sideLabel(side) }));
     }
@@ -622,13 +630,13 @@ export const MatchSetupWizardPage: React.FC = () => {
 
   const saveDraftAndStay = async () => {
     try {
-      await ensureDraft();
+      const wasNew = !matchId;
+      const id = await ensureDraft({ navigateAfter: false });
       await autosave();
       // only save rosters that are currently valid to avoid blocking draft save with noisy errors
-      if (matchId) {
-        if (validateRosterRows(homeRows, 'A', { forSave: true }).ok) await saveRoster('A');
-        if (validateRosterRows(awayRows, 'B', { forSave: true }).ok) await saveRoster('B');
-      }
+      if (validateRosterRows(homeRows, 'A', { forSave: true }).ok) await saveRoster('A', { skipNavigate: true });
+      if (validateRosterRows(awayRows, 'B', { forSave: true }).ok) await saveRoster('B', { skipNavigate: true });
+      if (wasNew) navigate(`/matches/${id}/setup?step=${step}`, { replace: true });
       notify.success('Draft saved');
     } catch(e:any){ if (e?.message === 'COURT_CONFLICT_PENDING') return; notify.error(formatApiError(e)); }
   };
