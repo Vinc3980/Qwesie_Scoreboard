@@ -49,6 +49,16 @@ const navGroups: NavGroup[] = [
 
 const allItems = navGroups.flatMap(g => g.items);
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    const main = document.querySelector('main');
+    if (main && typeof (main as any).scrollTo === 'function') (main as any).scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
 const Tally: React.FC<{ label: string; state: 'on-air' | 'ready' | 'off' | 'error'; title?: string }> = ({ label, state, title }) => {
   const dot = state === 'on-air' ? 'bg-live' : state === 'ready' ? 'bg-success' : state === 'error' ? 'bg-danger' : 'bg-fg-subtle';
   const text = state === 'on-air' ? 'text-danger' : state === 'ready' ? 'text-success' : state === 'error' ? 'text-danger' : 'text-fg-muted';
@@ -277,7 +287,7 @@ export const RootLayout: React.FC = () => {
   }, []);
 
   const isOverlay = location.pathname.startsWith('/overlay') || location.pathname.startsWith('/broadcast/') || location.pathname.startsWith('/out/');
-  if (isOverlay) return <Outlet />;
+  if (isOverlay) return <><ScrollToTop /><Outlet /></>;
 
   const breadcrumbs = buildBreadcrumbs(location.pathname);
   const onToggleTheme = () => setThemeState(toggleTheme());
