@@ -222,6 +222,7 @@ export const LiveControlPage: React.FC = () => {
   const [auditRows, setAuditRows] = useState<any[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [startSetOpen, setStartSetOpen] = useState(false);
+  const [startSetBusy, setStartSetBusy] = useState(false);
   const [startSetServing, setStartSetServing] = useState<TeamKey>('A');
   const [endSetEarlyOpen, setEndSetEarlyOpen] = useState(false);
   const [endSetEarlyReason, setEndSetEarlyReason] = useState('');
@@ -893,24 +894,28 @@ export const LiveControlPage: React.FC = () => {
     setStartSetOpen(true);
   };
   const confirmStartSet = async () => {
-    if (!matchId || !match) return;
+    if (!matchId || !match || startSetBusy) return;
+    setStartSetBusy(true);
     try {
       const nextSet = match.status === 'BETWEEN_SETS' ? match.current_set : (match.current_set || 1);
+      const saves: Promise<any>[] = [];
       for (const side of ['A','B'] as const) {
         const ids = nextLineups[side].filter(Boolean);
         if (ids.length === 6) {
-          await lineupApi.set(matchId, side, nextSet, { players: ids.map((playerId, i) => ({ rotationPos: i + 1, playerId })) });
+          saves.push(lineupApi.set(matchId, side, nextSet, { players: ids.map((playerId, i) => ({ rotationPos: i + 1, playerId })) }));
           const teamId = match.teams[side]?.id;
           if (teamId) {
             try { localStorage.setItem(`qwesie:last-lineup:${teamId}`, JSON.stringify(assignmentsFromArray(ids))); } catch {}
           }
         }
       }
+      if (saves.length) await Promise.all(saves);
       await send(makeOp({ kind: 'startSet', key: `startset-${nextSet}`, payload: { setNumber: nextSet, servingSide: startSetServing }, clientEventId: uuid() }));
       setStartSetOpen(false);
       setSetSummarySet(null);
       setBreakView(false);
     } catch (e: any) { notify.error(e?.message || 'Failed to start set'); }
+    finally { setStartSetBusy(false); }
   };
   const onStartSet = async () => { openStartSetDialog(); };
 
@@ -1583,7 +1588,7 @@ export const LiveControlPage: React.FC = () => {
       </Card>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
-        <Card className="!p-3 min-w-0">
+        <Card className="!p-3 min-w-0 xl:col-span-3">
           <details open>
             <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Cue control / Cue board</CardTitle><Eye className="w-4 h-4 text-fg-muted" /></CardHeader></summary>
             <div className="space-y-2 pt-1">
@@ -1867,7 +1872,7 @@ export const LiveControlPage: React.FC = () => {
 
       <Modal isOpen={!!confirm} onClose={()=>setConfirm(null)} title="Confirm"><div className="space-y-3"><div className="text-sm text-fg">{confirm?.label}</div><div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setConfirm(null)}>Cancel</Button><Button variant="danger" onClick={async ()=>{ if (confirm?.type==='finish') { try { await send(makeOp({ kind:'status', key:'status', status:'FINISHED', clientEventId: uuid() })); } catch {} } setConfirm(null); }}>Confirm</Button></div></div></Modal>
 
-      <Modal isOpen={startSetOpen} onClose={() => setStartSetOpen(false)} title={match.status === 'BETWEEN_SETS' ? `Start Set ${match.current_set}` : `Start Set ${match.current_set || 1}`}>
+      <Modal isOpen={startSetOpen} onClose={() => { if (!startSetBusy) setStartSetOpen(false); }} title={match.status === 'BETWEEN_SETS' ? `Start Set ${match.current_set}` : `Start Set ${match.current_set || 1}`}>
         <div className="space-y-3">
           <div className="text-sm text-fg-muted">Pre-flight check before starting the set.</div>
           <div className="space-y-1 text-sm">
@@ -1885,8 +1890,8 @@ export const LiveControlPage: React.FC = () => {
           </div>
           <div className="text-xs text-fg-muted">Confirm starting six in the break/set panel if needed, then start.</div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setStartSetOpen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => void confirmStartSet()}>Start Set {match.status === 'BETWEEN_SETS' ? match.current_set : (match.current_set || 1)}</Button>
+            <Button variant="outline" onClick={() => setStartSetOpen(false)} disabled={startSetBusy}>Cancel</Button>
+            <Button variant="primary" onClick={() => void confirmStartSet()} disabled={startSetBusy}>{startSetBusy ? 'Starting…' : `Start Set ${match.status === 'BETWEEN_SETS' ? match.current_set : (match.current_set || 1)}`}</Button>
           </div>
         </div>
       </Modal>
