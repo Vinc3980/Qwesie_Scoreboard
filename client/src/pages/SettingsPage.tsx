@@ -40,7 +40,7 @@ export type MatchDefaults = {
 };
 
 export type OutputDefaults = {
-  scorebugVariant: 'classic' | 'compact' | 'wide';
+  scorebugVariant: 'stacked' | 'classic' | 'compact' | 'wide';
   scorebugPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
   scorebugScale: number;
 };
@@ -76,7 +76,7 @@ export const defaultSettings: AppDefaults = {
     defaultCourt: '1',
   },
   output: {
-    scorebugVariant: 'classic',
+    scorebugVariant: 'stacked',
     scorebugPosition: 'top-left',
     scorebugScale: 1,
   },

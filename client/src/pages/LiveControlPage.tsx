@@ -111,11 +111,13 @@ function describeUndo(ev: any, match: MatchState | undefined) {
   return `Undo: ${action.replace(/_/g,' ')} ${jersey}${teamShort}`.trim();
 }
 
-function sceneFromCue(cue: Cue | null | undefined): any {
-  if (!cue || !cue.template) return { scene: 'PLAY', template: null, payload: {}, version: 0, scorebug: { visible: true } };
+function sceneFromCue(cue: Cue | null | undefined, programScene?: any): any {
+  const scorebug = programScene?.scorebug ? { ...programScene.scorebug } : { visible: true };
+  const scorebugTheme = programScene?.scorebugTheme || (programScene?.scorebug as any)?.theme || null;
+  if (!cue || !cue.template) return { scene: 'PLAY', template: null, payload: {}, version: 0, scorebug, scorebugTheme };
   const template = String(cue.template).toUpperCase();
   const scene = TEMPLATE_TO_SCENE[template] || 'MATCH_STATS';
-  return { scene, template, payload: cue.payload || {}, version: 1, scorebug: { visible: true } };
+  return { scene, template, payload: cue.payload || {}, version: 1, scorebug, scorebugTheme };
 }
 
 const MonitorView: React.FC<{ match: any; scene: any; label: string; onAir?: boolean }> = ({ match, scene, label, onAir }) => {
@@ -1049,7 +1051,7 @@ export const LiveControlPage: React.FC = () => {
   const onAirMatchId = courtOnAir?.matchId || onAirMatch?.id || null;
   const onAirLabel = onAirMatch ? `#${onAirMatch.matchNumber || '?'} ${onAirMatch.homeTeamName || 'Home'} vs ${onAirMatch.awayTeamName || 'Away'}` : null;
   const consoleDiffersFromOnAir = !!(onAirMatchId && matchId && onAirMatchId !== matchId);
-  const previewScene = sceneFromCue(previewState.cue);
+  const previewScene = sceneFromCue(previewState.cue, scene);
   const breakState = graphicState?.breakState;
   const breakActive = !!breakState?.active;
   const suggested = (breakState?.suggestedTemplates || []) as string[];

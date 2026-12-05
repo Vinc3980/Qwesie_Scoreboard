@@ -24,6 +24,7 @@ import {
   readablePlateAccent,
   slotPoint,
   startingSixLineup,
+  getBothTeamsCourtPoint,
 } from './startingSixModel.js';
 
 type AnyMatch = any;
@@ -1139,53 +1140,80 @@ export const StartingSixCourtBoth: React.FC<{ match: AnyMatch; scene?: AnyScene;
   const build = (side: 'A'|'B') => {
     const team = (match as any)?.teams?.[side] || {};
     const slots = startingSixLineup(team, setNumber);
-    return { side, team, slots, name: asText(team.name) || asText(team.shortName) || side, short: asText(team.shortName) || asText(team.name) || side, logo: asText(team.logoUrl), color: asText(team.primaryColor) || (side==='A' ? '#38bdf8' : '#c084fc') };
+    const byPos = new Map<number, any>();
+    for (const s of slots) byPos.set(Number((s as any).pos ?? (s as any).position), s.player || null);
+    const ordered = [4,3,2,5,6,1].map((pos) => ({ position: pos, player: byPos.get(pos) || null }));
+    const filled = ordered.filter(s => s.player && (asText(s.player?.name) || s.player?.jerseyNumber != null || s.player?.id || s.player?.playerId)).length;
+    return { side, team, slots: ordered, filled, name: asText(team.name) || asText(team.shortName) || side, short: asText(team.shortName) || asText(team.name) || side, logo: asText(team.logoUrl), color: asText(team.primaryColor) || (side==='A' ? '#38bdf8' : '#c084fc') };
   };
   const A = build('A');
   const B = build('B');
-  const posA: Record<number,{x:number;y:number}> = { 4:{x:20,y:22},3:{x:35,y:22},2:{x:50,y:22},5:{x:20,y:40},6:{x:35,y:40},1:{x:50,y:40} };
-  const posB: Record<number,{x:number;y:number}> = { 2:{x:50,y:60},3:{x:65,y:60},4:{x:80,y:60},1:{x:50,y:78},6:{x:65,y:78},5:{x:80,y:78} };
-  const PlayerNode = ({pl, color}:{pl:any;color:string}) => (
-    <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:6, transform:'translate(-50%,-50%)' }}>
-      <div style={{ width:72, height:72, borderRadius:999, border:`3px solid ${color}`, background:'rgba(255,255,255,0.08)', overflow:'hidden', display:'flex', alignItems:'center', justifyContent:'center', boxShadow:'0 8px 24px rgba(0,0,0,0.35)' }}>
-        {asText(pl?.photoUrl || pl?.thumbUrl) ? <img src={asText(pl?.photoUrl || pl?.thumbUrl) || undefined} alt={asText(pl?.name)||''} style={{ width:'100%', height:'100%', objectFit:'cover' }} /> : <span style={{ fontSize:28, fontWeight:800 }}>{pl?.jerseyNumber ?? '-'}</span>}
+  const title = [asText((match as any)?.tournament), asText((match as any)?.division)].filter(Boolean).join(' · ');
+  const missing = [
+    ...(A.filled < 6 ? [`${A.name} starting six not set for Set ${setNumber}` ] : []),
+    ...(B.filled < 6 ? [`${B.name} starting six not set for Set ${setNumber}` ] : []),
+  ];
+
+  const PlayerNode = ({ pl, color }: { pl: any; color: string }) => {
+    const name = asText(pl?.name) || asText(pl?.displayName);
+    const jersey = pl?.jerseyNumber ?? pl?.number ?? null;
+    const photo = asText(pl?.photoUrl || pl?.thumbUrl || pl?.imageUrl);
+    const pos = asText(pl?.position);
+    const captain = !!pl?.isCaptain;
+    const libero = !!pl?.isLibero;
+    const surname = name ? (name.split(/\s+/).filter(Boolean).slice(-1)[0] || name) : '';
+    const missingSlot = !name && jersey == null;
+    return (
+      <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:6, transform:'translate(-50%,-50%)', width:170 }}>
+        <div style={{ width:76, height:76, borderRadius:999, border:`3px solid ${missingSlot ? 'rgba(255,255,255,0.35)' : color}`, background: missingSlot ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.10)', overflow:'hidden', display:'flex', alignItems:'center', justifyContent:'center', boxShadow:'0 8px 24px rgba(0,0,0,0.35)', position:'relative' }}>
+          {photo ? <img src={photo} alt={name || ''} style={{ width:'100%', height:'100%', objectFit:'cover' }} onError={(e:any)=>{ e.currentTarget.style.display='none'; }} /> : <span style={{ fontSize:28, fontWeight:800, color:'#fff' }}>{jersey ?? (missingSlot ? '?' : '-')}</span>}
+          {jersey != null ? <div style={{ position:'absolute', right:-6, bottom:-6, minWidth:28, height:28, borderRadius:999, background:color, color:'#081018', fontSize:16, fontWeight:900, display:'flex', alignItems:'center', justifyContent:'center', border:'2px solid #081018', padding:'0 5px' }}>{jersey}</div> : null}
+        </div>
+        <div style={{ background:'rgba(8,12,20,0.90)', border:`1px solid ${missingSlot ? 'rgba(255,255,255,0.18)' : color}`, padding:'5px 10px', minWidth:118, maxWidth:170, textAlign:'center' }}>
+          <div style={{ fontSize:13, color: missingSlot ? '#fca5a5' : '#cbd5e1', lineHeight:1.1, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{missingSlot ? 'Missing' : [pos, captain ? 'C' : null, libero ? 'L' : null].filter(Boolean).join(' · ') || '\u2014'}</div>
+          <div style={{ fontSize:20, fontWeight:800, lineHeight:1.15, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', color: missingSlot ? '#fecaca' : '#fff' }}>{missingSlot ? 'No player set' : (surname || name || 'Player')}</div>
+        </div>
       </div>
-      <div style={{ background:'rgba(8,12,20,0.88)', border:`1px solid ${color}`, padding:'4px 10px', minWidth:110, textAlign:'center' }}>
-        <div style={{ fontSize:14, color:'#cbd5e1', lineHeight:1 }}>#{pl?.jerseyNumber ?? '-'} {asText(pl?.position)}</div>
-        <div style={{ fontSize:20, fontWeight:800, lineHeight:1.1, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:150 }}>{asText(pl?.name) || 'Player'}</div>
-      </div>
-    </div>
-  );
-  const renderSide = (S:any, pos:Record<number,{x:number;y:number}>) => S.slots.map((slot:any) => {
-    const xy = pos[slot.position] || {x:50,y:50};
-    const pl = slot.player || {};
-    return <div key={`${S.side}-${slot.position}`} style={{ position:'absolute', left:`${xy.x}%`, top:`${xy.y}%` }}><PlayerNode pl={pl} color={S.color} /></div>;
+    );
+  };
+
+  const renderSide = (S:any) => S.slots.map((slot:any) => {
+    const xy = getBothTeamsCourtPoint(S.side, slot.position);
+    return <div key={`${S.side}-${slot.position}` } style={{ position:'absolute', left:`${xy.x}%`, top:`${xy.y}%` }}><PlayerNode pl={slot.player} color={S.color} /></div>;
   });
-  const title = [asText((match as any)?.tournament), asText((match as any)?.division)].filter(Boolean).join(' • ');
+
   return (
     <SceneShell>
-      <HeaderBand match={match} title="Starting Lineups" subtitle={`Set ${setNumber}${title ? ' • ' + title : ''}`} />
-      <div style={{ flex:1, minHeight:0, padding:20, display:'grid', gridTemplateColumns:'1fr', gap:12 }}>
-        <div style={{ position:'relative', flex:1, minHeight:0, border:'2px solid rgba(255,255,255,0.25)', background:'linear-gradient(180deg, rgba(56,189,248,0.10), rgba(15,23,42,0.15) 48%, rgba(192,132,252,0.10) 52%, rgba(15,23,42,0.15))', overflow:'hidden' }}>
-          <div style={{ position:'absolute', left:0, right:0, top:'50%', height:4, background:'rgba(255,255,255,0.8)', boxShadow:'0 0 12px rgba(255,255,255,0.35)' }} />
-          <div style={{ position:'absolute', left:'8%', right:'8%', top:'33%', height:2, background:'rgba(255,255,255,0.35)' }} />
-          <div style={{ position:'absolute', left:'8%', right:'8%', top:'67%', height:2, background:'rgba(255,255,255,0.35)' }} />
-          <div style={{ position:'absolute', left:'8%', right:'8%', top:'8%', bottom:'8%', border:'2px solid rgba(255,255,255,0.28)' }} />
+      <HeaderBand match={match} title="Starting Lineups" subtitle={`Set ${setNumber}${title ? ' · ' + title : ''}`} />
+      <div style={{ flex:1, minHeight:0, padding:'16px 24px 20px', display:'grid', gridTemplateColumns:'1fr', gap:10 }}>
+        {missing.length ? <div style={{ background:'rgba(127,29,29,0.45)', border:'1px solid rgba(248,113,113,0.45)', color:'#fecaca', padding:'8px 12px', fontSize:20, fontWeight:700 }}>{missing.join(' | ')}</div> : null}
+        <div style={{ position:'relative', flex:1, minHeight:0, border:'2px solid rgba(255,255,255,0.25)', background:'linear-gradient(90deg, rgba(56,189,248,0.10), rgba(15,23,42,0.16) 48%, rgba(15,23,42,0.16) 52%, rgba(192,132,252,0.10))', overflow:'hidden' }}>
+          <div style={{ position:'absolute', top:0, bottom:0, left:'50%', width:4, transform:'translateX(-50%)', background:'rgba(255,255,255,0.85)', boxShadow:'0 0 12px rgba(255,255,255,0.35)' }} />
+          <div style={{ position:'absolute', top:'8%', bottom:'8%', left:'33%', width:2, background:'rgba(255,255,255,0.28)' }} />
+          <div style={{ position:'absolute', top:'8%', bottom:'8%', left:'67%', width:2, background:'rgba(255,255,255,0.28)' }} />
+          <div style={{ position:'absolute', left:'4%', right:'4%', top:'8%', bottom:'8%', border:'2px solid rgba(255,255,255,0.28)' }} />
           <div style={{ position:'absolute', top:12, left:16, display:'flex', alignItems:'center', gap:10, background:'rgba(0,0,0,0.35)', padding:'8px 12px', border:'1px solid rgba(255,255,255,0.12)' }}>
-            {A.logo ? <img src={A.logo} alt="" style={{ width:36, height:36, objectFit:'contain' }} /> : null}
-            <div style={{ fontSize:30, fontWeight:800, color:A.color }}>{A.name}</div>
+            {A.logo ? <img src={A.logo} alt="" style={{ width:36, height:36, objectFit:'contain' }} /> : <div style={{ width:36, height:36, borderRadius:6, background:A.color }} />}
+            <div style={{ minWidth:0 }}>
+              <div style={{ fontSize:30, fontWeight:800, color:A.color, lineHeight:1 }}>{A.name}</div>
+              <div style={{ fontSize:14, color:'#cbd5e1', letterSpacing:'0.08em' }}>HOME</div>
+            </div>
           </div>
-          <div style={{ position:'absolute', bottom:12, right:16, display:'flex', alignItems:'center', gap:10, background:'rgba(0,0,0,0.35)', padding:'8px 12px', border:'1px solid rgba(255,255,255,0.12)' }}>
-            <div style={{ fontSize:30, fontWeight:800, color:B.color }}>{B.name}</div>
-            {B.logo ? <img src={B.logo} alt="" style={{ width:36, height:36, objectFit:'contain' }} /> : null}
+          <div style={{ position:'absolute', top:12, right:16, display:'flex', alignItems:'center', gap:10, background:'rgba(0,0,0,0.35)', padding:'8px 12px', border:'1px solid rgba(255,255,255,0.12)' }}>
+            <div style={{ minWidth:0, textAlign:'right' }}>
+              <div style={{ fontSize:30, fontWeight:800, color:B.color, lineHeight:1 }}>{B.name}</div>
+              <div style={{ fontSize:14, color:'#cbd5e1', letterSpacing:'0.08em' }}>AWAY</div>
+            </div>
+            {B.logo ? <img src={B.logo} alt="" style={{ width:36, height:36, objectFit:'contain' }} /> : <div style={{ width:36, height:36, borderRadius:6, background:B.color }} />}
           </div>
-          {renderSide(A, posA)}
-          {renderSide(B, posB)}
+          {renderSide(A)}
+          {renderSide(B)}
         </div>
       </div>
     </SceneShell>
   );
 };
+
 export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
   const p = { ...(scene?.payload || {}), ...(payload || {}) };
   const sideRaw = String(p.side || p.team || 'A').toUpperCase();

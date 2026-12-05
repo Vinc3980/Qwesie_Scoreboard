@@ -187,3 +187,42 @@ export function slotPoint(pos: RotationPos): { left: number; top: number } {
   const top = slot.gridRow === 1 ? 26 : 72;
   return { left, top };
 }
+
+
+export type CourtPoint = { x: number; y: number };
+
+/** Shared position map for both-teams-on-one-court graphic.
+ *  Net is vertical in the middle. Home (A) is on the left facing right.
+ *  Away (B) is on the right facing left (180° mirror).
+ *  Coordinates are percentages of the court container.
+ */
+export const BOTH_TEAMS_HOME_POS: Record<number, CourtPoint> = {
+  // Front row (near net, right side of home half)
+  4: { x: 42, y: 20 },
+  3: { x: 42, y: 50 },
+  2: { x: 42, y: 80 },
+  // Back row (toward end line, left side of home half)
+  5: { x: 18, y: 20 },
+  6: { x: 18, y: 50 },
+  1: { x: 18, y: 80 },
+};
+
+export const BOTH_TEAMS_AWAY_POS: Record<number, CourtPoint> = {
+  // Front row (near net, left side of away half) - mirror of home
+  4: { x: 58, y: 80 },
+  3: { x: 58, y: 50 },
+  2: { x: 58, y: 20 },
+  // Back row (toward end line, right side of away half)
+  5: { x: 82, y: 80 },
+  6: { x: 82, y: 50 },
+  1: { x: 82, y: 20 },
+};
+
+export function clampCourtPoint(p: CourtPoint, pad = 8): CourtPoint {
+  return { x: Math.max(pad, Math.min(100 - pad, p.x)), y: Math.max(pad, Math.min(100 - pad, p.y)) };
+}
+
+export function getBothTeamsCourtPoint(side: 'A' | 'B', pos: number): CourtPoint {
+  const map = side === 'A' ? BOTH_TEAMS_HOME_POS : BOTH_TEAMS_AWAY_POS;
+  return clampCourtPoint(map[pos] || { x: 50, y: 50 }, 8);
+}
