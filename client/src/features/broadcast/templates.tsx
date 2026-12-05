@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { sanitizeLeaderboardThemeConfig, defaultLeaderboardThemeConfig } from '@qwesie/shared';
 import { TeamLogo } from '../../components/broadcast/TeamLogo.js';
+import { FitFrame } from '../../components/broadcast/FitFrame.js';
 import {
   CoachCard,
   FallbackAvatar,
@@ -651,10 +652,12 @@ export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
               {asText(tm.shortName) ? <div style={{ fontSize: compact ? 18 : 22, letterSpacing: '0.14em', opacity: 0.9 }}>{asText(tm.shortName)}</div> : null}
             </div>
           </div>
-          <div style={{ padding: 8, display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : '1fr', gap: 4, alignContent: 'start', overflow: 'hidden', minHeight: 0, flex: 1 }}>
-            {roster.map((p: any, i: number) => <PlayerChip key={p?.id || i} p={p} side={s} showPos compact={compact} delay={delay + 0.02 + i * 0.015} />)}
-            {!roster.length ? <div style={{ fontSize: 28, color: 'var(--broadcast-muted)' }}>Roster not available.</div> : null}
-          </div>
+          <FitFrame minScale={0.62} style={{ flex: 1, minHeight: 0 }}>
+            <div style={{ padding: 8, display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : '1fr', gap: 4, alignContent: 'start', minHeight: 0 }}>
+              {roster.map((p: any, i: number) => <PlayerChip key={p?.id || i} p={p} side={s} showPos compact={compact} delay={delay + 0.02 + i * 0.015} />)}
+              {!roster.length ? <div style={{ fontSize: 28, color: 'var(--broadcast-muted)' }}>Roster not available.</div> : null}
+            </div>
+          </FitFrame>
         </div>
       </div>
     );
