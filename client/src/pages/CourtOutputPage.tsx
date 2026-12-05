@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ScaledStage, ConnectionGuard, OutputErrorBoundary } from '../components/broadcast/index.js';
 import { ScorebugOverlay } from '../components/broadcast/ScorebugOverlay.js';
@@ -223,6 +223,7 @@ function usePreloadMatchImages(match: any) {
 
 function ResolvedOutput({ court, mode }: { court: string; mode: 'scorebug'|'graphics'|'all' }) {
   const [search] = useSearchParams();
+  const navigate = useNavigate();
   const debug = search.get('debug') === '1';
   const bg = parseOverlayBg(search.get('bg'));
   const [courtMatch, setCourtMatch] = useState<{ matchId: string | null; status: string | null }>({ matchId: null, status: null });
@@ -241,20 +242,32 @@ function ResolvedOutput({ court, mode }: { court: string; mode: 'scorebug'|'grap
     load();
     const t = window.setInterval(load, 5000);
     const socket = getSocket();
+    const normKey = (v: any) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
     const onCourtChanged = (payload: any) => {
-      const changedKey = String(payload?.courtKey || payload?.court || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-      const wantedKey = String(court || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+      const changedKey = normKey(payload?.courtKey || payload?.court);
+      const wantedKey = normKey(court);
       if (changedKey && wantedKey && changedKey !== wantedKey) return;
       void load();
     };
+    const onCourtRenamed = (payload: any) => {
+      const fromKey = normKey(payload?.fromKey || payload?.from);
+      const wantedKey = normKey(court);
+      const to = String(payload?.court || payload?.to || '').trim();
+      if (!fromKey || !wantedKey || fromKey !== wantedKey || !to) return;
+      const slug = to.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || '1';
+      const qs = search.toString();
+      navigate(`/out/court/${encodeURIComponent(slug)}/${mode}${qs ? `?${qs}` : ''}`, { replace: true });
+    };
     try { socket.emit(SOCKET_EVENTS.MATCH_JOIN_COURT, court); } catch {}
     socket.on(SOCKET_EVENTS.COURT_ACTIVE_CHANGED as any, onCourtChanged);
+    socket.on('court:renamed' as any, onCourtRenamed);
     return () => {
       alive = false;
       window.clearInterval(t);
       try { socket.off(SOCKET_EVENTS.COURT_ACTIVE_CHANGED as any, onCourtChanged); } catch {}
+      try { socket.off('court:renamed' as any, onCourtRenamed); } catch {}
     };
-  }, [court]);
+  }, [court, mode, navigate, search]);
 
   const stream = useOutputStream({ matchId: courtMatch.matchId || undefined, court, clientType: mode === 'all' ? 'all' : mode === 'scorebug' ? 'scorebug' : mode === 'graphics' ? 'graphics' : 'other', debug });
   usePreloadMatchImages(stream.match);

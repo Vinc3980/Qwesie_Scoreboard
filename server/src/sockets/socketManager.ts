@@ -258,3 +258,10 @@ export function broadcastCourtActiveChanged(court: string, payload: any): void {
   // Also emit to all sockets to be safe? No, court room is enough; outputs should join court room.
   io.emit(SOCKET_EVENTS.COURT_ACTIVE_CHANGED, payload); // lightweight global notify for consoles not in court room
 }
+
+export function broadcastCourtRenamed(fromCourt: string, toCourt: string, payload: any): void {
+  if (!io) return;
+  io.to(roomForCourt(fromCourt)).emit('court:renamed', payload);
+  io.to(roomForCourt(toCourt)).emit('court:renamed', payload);
+  io.emit('court:renamed', payload);
+}

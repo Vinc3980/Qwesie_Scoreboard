@@ -282,6 +282,14 @@ export const matchStateStore = {
   fail(matchId: string, clientEventId: string) {
     commit(matchId, failOp(getSnapshot(matchId), clientEventId));
   },
+  clearPending(matchId: string) {
+    const snap = getSnapshot(matchId);
+    if (!snap.pendingOps.length) return;
+    commit(matchId, { ...snap, pendingOps: [] });
+  },
+  getPendingOps(matchId: string) {
+    return getSnapshot(matchId).pendingOps;
+  },
   /** Drop a match's store when leaving it (keeps memory bounded). */
   forget(matchId: string) {
     entries.delete(matchId);
