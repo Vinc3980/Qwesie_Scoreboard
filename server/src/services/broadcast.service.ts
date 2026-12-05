@@ -6,7 +6,7 @@ import { getResolvedScorebugThemeForMatch } from './scorebugTheme.service.js';
 import { getCompetitionStandings } from './standings.service.js';
 import { getPlayerLeaderboard, getPlayerOfTheMatch } from './playerLeaderboard.service.js';
 
-export type GraphicTemplateId = 'MATCH_INTRO'|'TEAM_INTRO'|'STARTING_LINEUP'|'STARTING_SIX_COURT'|'TEAM_SQUAD_PROFILES'|'TEAM_ROSTER_GRID'|'PLAYER_SPOTLIGHT'|'TEAM_COMPARISON'|'MATCH_STATISTICS'|'SET_RESULT'|'MATCH_MOMENTUM'|'TOP_PERFORMERS'|'FINAL_MATCH_RESULT'|'SET_ANALYSIS'|'PLAYER_LEADERBOARD'|'LEADERBOARD'|'FIXTURES'|'PLAYER_LEADERS'|'PLAYER_LEADERS_GRID'|'LEADERBOARD_COMBINED'|'PLAYER_TOP10'|'SUBSTITUTION'|'SERVER';
+export type GraphicTemplateId = 'MATCH_INTRO'|'TEAM_INTRO'|'STARTING_LINEUP'|'STARTING_SIX_COURT'|'COURT_LINEUP_BOTH'|'TEAM_SQUAD_PROFILES'|'TEAM_ROSTER_GRID'|'PLAYER_SPOTLIGHT'|'TEAM_COMPARISON'|'MATCH_STATISTICS'|'SET_RESULT'|'MATCH_MOMENTUM'|'TOP_PERFORMERS'|'FINAL_MATCH_RESULT'|'SET_ANALYSIS'|'PLAYER_LEADERBOARD'|'LEADERBOARD'|'FIXTURES'|'PLAYER_LEADERS'|'PLAYER_LEADERS_GRID'|'LEADERBOARD_COMBINED'|'PLAYER_TOP10'|'SUBSTITUTION'|'SERVER';
 export type BreakType = 'TEAM_A_TIMEOUT'|'TEAM_B_TIMEOUT'|'BETWEEN_SET'|'TECHNICAL_TIMEOUT'|'MATCH_SUSPENSION'|'NONE';
 
 export type GraphicCue = {
@@ -33,6 +33,7 @@ export const GRAPHIC_TEMPLATES: Array<{ id: GraphicTemplateId; name: string; des
   { id: 'TEAM_ROSTER_GRID', name: 'Team Roster Grid', description: 'Compact roster list with small photos beside names.' },
   { id: 'STARTING_LINEUP', name: 'Starting Lineup', description: 'Starting six/lineup presentation with positions and jersey numbers.' },
   { id: 'STARTING_SIX_COURT', name: 'Starting Six Court', description: 'Court diagram with photos and numbers for the set being started.' },
+  { id: 'COURT_LINEUP_BOTH', name: 'Starting Six (Both Teams, Court)', description: 'Both teams arranged on court in starting positions for the selected set.' },
   { id: 'PLAYER_SPOTLIGHT', name: 'Player Spotlight', description: 'Individual player spotlight with contributions and identity.' },
   { id: 'PLAYER_LEADERBOARD', name: 'Player Performance Leaderboard', description: 'Leading scorers, attackers, blockers, servers, defenders and contributions.' },
   { id: 'TEAM_COMPARISON', name: 'Full-screen Team Comparison', description: 'Head-to-head team comparison with detailed statistical breakdown.' },
@@ -110,9 +111,26 @@ function cueFromRowPayload(payload: any): GraphicCue {
   return { template, payload: (payload?.graphicPayload && typeof payload.graphicPayload === 'object') ? payload.graphicPayload : {}, duration: null, autoReturn: false };
 }
 
+const TEMPLATE_ALIASES: Record<string, string> = {
+  PLAYER_ACTION: 'PLAYER_SPOTLIGHT',
+  SERVER_ACTION: 'SERVER',
+  STATS: 'MATCH_STATISTICS',
+  MATCH_STATS_SCENE: 'MATCH_STATISTICS',
+  SET_BREAK: 'SET_RESULT',
+  LINEUPS: 'STARTING_LINEUP',
+  HEAD_TO_HEAD: 'TEAM_COMPARISON',
+  FINAL: 'FINAL_MATCH_RESULT',
+};
+
+function normalizeTemplateId(value: any): string | null {
+  if (value == null) return null;
+  const raw = String(value).trim().toUpperCase();
+  if (!raw || raw === 'SCOREBUG' || raw === 'CLEAR' || raw === 'PLAY') return null;
+  return TEMPLATE_ALIASES[raw] || raw;
+}
+
 function normalizeCue(input: any): GraphicCue {
-  const templateRaw = input?.template == null ? null : String(input.template).toUpperCase();
-  const template = !templateRaw || templateRaw === 'SCOREBUG' || templateRaw === 'CLEAR' || templateRaw === 'PLAY' ? null : templateRaw;
+  const template = normalizeTemplateId(input?.template);
   const duration = input?.duration != null && Number(input.duration) > 0
     ? Math.max(1, Math.round(Number(input.duration)))
     : (input?.durationSeconds != null && Number(input.durationSeconds) > 0 ? Math.max(1, Math.round(Number(input.durationSeconds))) : null);
@@ -300,7 +318,7 @@ export function toState(row: any, revision = 0, resolvedTheme?: any, resolvedBra
 
 function graphicStateFromRow(row: any) {
   const payload = (row.payload || {}) as any;
-  const activeTemplate = payload.activeTemplate || 'SCOREBUG';
+  const activeTemplate = normalizeTemplateId(payload.activeTemplate) || payload.activeTemplate || 'SCOREBUG';
   const scene = (row.scene || 'PLAY') as Scene;
   const breakState = payload.breakState || { active: false, type: 'NONE', label: 'Live Play', startedAt: null, endsAt: null, durationSeconds: null, suggestedTemplates: [] };
   const isBreakScene = scene === 'TIMEOUT' || scene === 'SET_BREAK';
@@ -837,7 +855,7 @@ export async function getActiveGraphicState(matchId: string) {
 }
 
 export async function setActiveGraphicState(matchId: string, input: any) {
-  const template = String(input?.template || 'SCOREBUG').toUpperCase();
+  const template = normalizeTemplateId(input?.template) || 'SCOREBUG';
   const visible = input?.visible !== false;
   if (!visible || template === 'SCOREBUG') {
     await applyProgramCue(matchId, { template: null, payload: {}, duration: null, autoReturn: false });
