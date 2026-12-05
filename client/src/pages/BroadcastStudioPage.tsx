@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SOCKET_EVENTS } from '@qwesie/shared';
 import { MonitorPlay, Copy, ExternalLink, SlidersHorizontal, Play, Square, RefreshCw, Tv2, Eye, TimerReset, Coffee, RotateCcw } from 'lucide-react';
 import { broadcastApi, systemApi } from '../services/api.js';
+import { mergeTemplatePresetPayload } from '../utils/templatePresets.js';
 import { PageHeader } from '../components/ui/PageHeader.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
@@ -285,7 +286,7 @@ export const BroadcastStudioPage: React.FC = () => {
 
   const loadPreviewCue = async (template: string) => {
     if (!matchId) return;
-    const cue = { template: template === 'SCOREBUG' ? null : template, payload: breakActive ? { breakType: breakState?.type, breakLabel: breakState?.label } : {}, duration: Number(duration) || null, autoReturn: !!(Number(duration) || 0) };
+    const cue = mergeTemplatePresetPayload({ template: template === 'SCOREBUG' ? null : template, payload: breakActive ? { breakType: breakState?.type, breakLabel: breakState?.label } : {}, duration: Number(duration) || null, autoReturn: !!(Number(duration) || 0) } as any);
     try {
       const res = await broadcastApi.setPreview(matchId, cue as any);
       setPreviewState({ cue: res?.cue || cue, version: res?.version || Date.now() });
