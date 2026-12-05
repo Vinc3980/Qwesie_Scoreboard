@@ -276,7 +276,7 @@ export const BroadcastGraphicsPage: React.FC = () => {
       template: activeTemplate,
       payload: startingSixPayload,
       startedAt: new Date().toISOString(),
-      scorebug: { visible: true, variant: 'classic', position: 'top-left', scale: 1, showSetHistory: false, showPreMatch: true },
+      scorebug: { visible: true, variant: 'stacked', position: 'top-left', scale: 1, showSetHistory: false, showPreMatch: true },
       lock: false,
       timerEndsAt: scenario === 'timeout' ? new Date(Date.now() + 28000).toISOString() : scenario === 'setbreak' ? new Date(Date.now() + 45000).toISOString() : null,
       autoTriggers: {},

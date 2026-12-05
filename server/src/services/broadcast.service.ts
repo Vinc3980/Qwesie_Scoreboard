@@ -98,6 +98,65 @@ function sceneToTemplate(scene: Scene): string {
   return map[scene] || 'SCOREBUG';
 }
 
+
+async function resolveCourtLineupBothPayload(matchId: string, payload: any) {
+  const setNumber = Math.max(1, Number(payload?.setNumber) || 1);
+  const match: any = await prisma.match.findUnique({
+    where: { id: matchId },
+    include: {
+      homeTeam: { include: { players: true } },
+      awayTeam: { include: { players: true } },
+      sets: { include: { lineups: true }, orderBy: { setNumber: 'asc' } },
+    } as any,
+  });
+  if (!match) return { ...payload, setNumber };
+  const sideData = (side: 'HOME'|'AWAY') => {
+    const team = side === 'HOME' ? match.homeTeam : match.awayTeam;
+    const roster = Array.isArray(team?.players) ? team.players : [];
+    const setRow = (match.sets || []).find((s: any) => Number(s.setNumber) === setNumber);
+    const lineupRow = (setRow?.lineups || []).find((l: any) => String(l.side) === side);
+    const slots = Array.isArray(lineupRow?.slotsJson) ? lineupRow.slotsJson : [];
+    const byId = new Map(roster.map((p:any)=>[String(p.id), p]));
+    const starters = [1,2,3,4,5,6].map((pos) => {
+      const slot = slots.find((s:any)=>Number(s.rotationPos ?? s.position ?? s.pos) === pos) || null;
+      const player: any = slot?.playerId ? byId.get(String(slot.playerId)) : null;
+      return {
+        position: pos,
+        playerId: slot?.playerId ?? null,
+        player: player ? {
+          id: player.id,
+          name: player.name,
+          jerseyNumber: player.jerseyNumber ?? null,
+          position: player.position ?? null,
+          photoUrl: player.photoUrl ?? null,
+          thumbUrl: player.thumbUrl ?? null,
+          isCaptain: !!player.isCaptain,
+          isLibero: !!player.isLibero,
+        } : null,
+      };
+    });
+    return {
+      id: team?.id ?? null,
+      name: team?.name ?? (side === 'HOME' ? 'Home' : 'Away'),
+      shortName: team?.shortName ?? null,
+      logoUrl: team?.logoUrl ?? null,
+      primaryColor: team?.primaryColor ?? null,
+      coachName: team?.coachName ?? null,
+      starters,
+      lineupSource: lineupRow ? 'set_lineup' : 'none',
+    };
+  };
+  return {
+    ...payload,
+    side: 'BOTH',
+    setNumber,
+    resolvedLineups: {
+      setNumber,
+      home: sideData('HOME'),
+      away: sideData('AWAY'),
+    },
+  };
+}
 function isTimedScene(scene: Scene) {
   return scene !== 'PLAY';
 }

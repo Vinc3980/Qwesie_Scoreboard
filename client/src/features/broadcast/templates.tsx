@@ -1142,12 +1142,24 @@ export const StartingSixCourtBoth: React.FC<{ match: AnyMatch; scene?: AnyScene;
   const setNumber = Math.max(1, Number(p.setNumber) || Number(match?.current_set) || 1);
   const build = (side: 'A'|'B') => {
     const team = (match as any)?.teams?.[side] || {};
+    const resolved = (p as any)?.resolvedLineups?.[side === 'A' ? 'home' : 'away'];
     const slots = startingSixLineup(team, setNumber);
     const byPos = new Map<number, any>();
     for (const s of slots) byPos.set(Number((s as any).pos ?? (s as any).position), s.player || null);
+    // Prefer server-resolved lineup when present
+    if (resolved?.starters && Array.isArray(resolved.starters)) {
+      for (const s of resolved.starters) {
+        const pos = Number(s.position);
+        const rp = s.player || null;
+        if (rp) byPos.set(pos, { ...rp, name: rp.name, jerseyNumber: rp.jerseyNumber, photoUrl: rp.photoUrl || rp.thumbUrl });
+      }
+    }
     const ordered = [4,3,2,5,6,1].map((pos) => ({ position: pos, player: byPos.get(pos) || null }));
     const filled = ordered.filter(s => s.player && (asText(s.player?.name) || s.player?.jerseyNumber != null || s.player?.id || s.player?.playerId)).length;
-    return { side, team, slots: ordered, filled, name: asText(team.name) || asText(team.shortName) || side, short: asText(team.shortName) || asText(team.name) || side, logo: asText(team.logoUrl), color: asText(team.primaryColor) || (side==='A' ? '#38bdf8' : '#c084fc') };
+    const name = asText(resolved?.name) || asText(team.name) || asText(team.shortName) || side;
+    const logo = asText(resolved?.logoUrl) || asText(team.logoUrl);
+    const color = asText(resolved?.primaryColor) || asText(team.primaryColor) || (side==='A' ? '#38bdf8' : '#c084fc');
+    return { side, team, slots: ordered, filled, name, short: asText(resolved?.shortName) || asText(team.shortName) || name, logo, color };
   };
   const A = build('A');
   const B = build('B');

@@ -330,7 +330,7 @@ function DemoOutput({ court, mode }: { court: string; mode: 'scorebug' | 'graphi
     revision: 1, lastEvent: null,
     rules: { bestOfSets: 5, setsToWin: 3, regularSetPoints: 25, finalSetPoints: 15, minPointDifference: 2, rallyScoring: true, timeoutsPerSet: 2, substitutionsPerSet: 6, confirmSetEnd: true, playAllSets: false, setsToPlay: 5, setPoints: [{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:25,minDiff:2},{points:15,minDiff:2}], tiebreakByTotalPoints: true },
   };
-  const demoScene = { scorebug: { visible: true, variant: 'classic', position: 'top-left', scale: 1, showSetHistory: false, showPreMatch: true, showLogos: true, showTournament: true, tournamentLabel: null }, scene: 'PLAY', template: null, payload: {}, startedAt: null, lock: false, timerEndsAt: null, autoTriggers: {}, version: 1, revision: 1 };
+  const demoScene = { scorebug: { visible: true, variant: 'stacked', position: 'top-left', scale: 1, showSetHistory: false, showPreMatch: true, showLogos: true, showTournament: true, tournamentLabel: null }, scene: 'PLAY', template: null, payload: {}, startedAt: null, lock: false, timerEndsAt: null, autoTriggers: {}, version: 1, revision: 1 };
   const stream = { match: demoMatch, scene: demoScene, live: true, connected: true, revision: 1, lastSnapshotAt: Date.now(), lastError: null, matchId: 'demo', resolvedStatus: 'LIVE' } as any;
   const status = 'LIVE';
   const debugChip = (

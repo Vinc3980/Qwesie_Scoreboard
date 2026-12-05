@@ -1442,21 +1442,23 @@ export const LiveControlPage: React.FC = () => {
                   <Button size="sm" variant="outline" onClick={()=>onPoint('A')} disabled={!canPlay} className="px-2 py-1">+1</Button>
                   <Button size="sm" variant="outline" onClick={()=>onCorrection('A', -1)} disabled={!canMinus('A')} className="px-2 py-1">-1</Button>
                 </div>
-                <div className="text-5xl md:text-6xl font-black tabular-nums leading-none"><span className="text-info">{A.score}</span><span className="text-fg-subtle"> - </span><span className="text-teamB">{B.score}</span></div>
+                <div className="font-black tabular-nums leading-none whitespace-nowrap" style={{ fontSize: 'clamp(2.25rem, 4.5vw, 3.75rem)' }}><span className="text-info">{A.score}</span><span className="text-fg-subtle px-2">-</span><span className="text-teamB">{B.score}</span></div>
                 <div className="flex flex-col gap-1">
                   <Button size="sm" variant="outline" onClick={()=>onPoint('B')} disabled={!canPlay} className="px-2 py-1">+1</Button>
                   <Button size="sm" variant="outline" onClick={()=>onCorrection('B', -1)} disabled={!canMinus('B')} className="px-2 py-1">-1</Button>
                 </div>
               </div>
-              {pendingAttribution && (
-                <div className="text-[11px] text-warning bg-warning-subtle border border-warning/30 rounded-full px-2.5 py-1 max-w-full">
-                  Attribute {pendingAttribution.action} ({pendingAttribution.team}): tap a player
-                  {pendingAttribution.suggestedPlayerId && (() => { const p: any = (match.teams[pendingAttribution.team].lineup||[]).find((x:any)=>String(x.id)===String(pendingAttribution.suggestedPlayerId)); return p ? <button type="button" className="ml-2 underline font-semibold" onClick={() => void attributePendingToPlayer(pendingAttribution.team, String(p.id))}>Suggest #{p.jerseyNumber ?? '?'} {p.name || ''}</button> : null; })()}
-                  {pendingAttribution.action === 'BLOCK' && <span className="ml-2 text-fg-muted">Choose blocker</span>}
-                  <button type="button" className="ml-2 underline" onClick={clearAttributionWindow}>Skip</button>
-                </div>
-              )}
-              {selectedPlayer && !pendingAttribution && <div className="text-[11px] text-warning bg-warning-subtle border border-warning/30 rounded-full px-2.5 py-0.5 max-w-full truncate">Selected: #{(match.teams[selectedPlayer.side].lineup||[]).find((p:any)=>String(p.id)===selectedPlayer.playerId)?.jerseyNumber ?? '?'} {(match.teams[selectedPlayer.side].lineup||[]).find((p:any)=>String(p.id)===selectedPlayer.playerId)?.name || ''}</div>}
+              <div className="min-h-[28px] w-full flex items-center justify-center px-1">
+                {pendingAttribution ? (
+                  <div className="text-[11px] text-warning bg-warning-subtle border border-warning/30 rounded-full px-2.5 py-1 max-w-full truncate">
+                    Attribute {pendingAttribution.action} ({pendingAttribution.team}) — tap a player
+                    {pendingAttribution.suggestedPlayerId && (() => { const p: any = (match.teams[pendingAttribution.team].lineup||[]).find((x:any)=>String(x.id)===String(pendingAttribution.suggestedPlayerId)); return p ? <button type="button" className="ml-2 underline font-semibold" onClick={() => void attributePendingToPlayer(pendingAttribution.team, String(p.id))}>Suggest #{p.jerseyNumber ?? '?'} {p.name || ''}</button> : null; })()}
+                    <button type="button" className="ml-2 underline" onClick={clearAttributionWindow}>Skip</button>
+                  </div>
+                ) : selectedPlayer ? (
+                  <div className="text-[11px] text-warning bg-warning-subtle border border-warning/30 rounded-full px-2.5 py-0.5 max-w-full truncate">Selected: #{(match.teams[selectedPlayer.side].lineup||[]).find((p:any)=>String(p.id)===selectedPlayer.playerId)?.jerseyNumber ?? '?'} {(match.teams[selectedPlayer.side].lineup||[]).find((p:any)=>String(p.id)===selectedPlayer.playerId)?.name || ''}</div>
+                ) : <div className="h-[20px]" />}
+              </div>
               <div className="flex gap-2 flex-wrap justify-center">
                 {(() => {
                   const s = match.status;
