@@ -6,11 +6,12 @@ import { ScaledStage } from '../components/broadcast/ScaledStage.js';
 import { Button } from '../components/ui/Button.js';
 import { Card } from '../components/ui/Card.js';
 import { Input, Label, Select } from '../components/ui/Input.js';
+import { UrlUploadInput } from '../components/ui/UrlUploadInput.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { useCurrentMatch } from '../contexts/CurrentMatchContext.js';
 import { useNotification } from '../contexts/NotificationContext.js';
 import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
-import { scorebugThemeApi } from '../services/api.js';
+import { broadcastApi, scorebugThemeApi } from '../services/api.js';
 import { cn } from '../utils/cn.js';
 import {
   BUILTIN_SCOREBUG_THEMES,
@@ -19,6 +20,8 @@ import {
   defaultScorebugThemeConfig,
   getBuiltinScorebugTheme,
   sanitizeScorebugThemeConfig,
+  TEAM_COLOR_PLACEMENT_VALUES,
+  type TeamColorPlacement,
 } from '@qwesie/shared';
 
 type ThemeRec = { id: string; name: string; description?: string | null; config: ScorebugThemeConfig; isDefault?: boolean; competitionId?: string | null; isBuiltIn?: boolean; readOnly?: boolean; version?: number };
@@ -31,6 +34,7 @@ const SCENARIOS: Record<string, any> = {
   'timeout': { current_set: 2, max_sets: 5, server: 'B', competitionName: 'National League', competitionLogoUrl: null, round: 'Semifinal', match_no: 'M12', court: 'Court 1', teams: { A: { name: 'ELWAK WINGS', shortName: 'ELW', score: 18, sets: 1, timeoutsUsed: 1, timeoutsPerSet: 2, logoUrl: null }, B: { name: 'GHANA NAVY', shortName: 'NAVY', score: 16, sets: 0, timeoutsUsed: 1, timeoutsPerSet: 2, logoUrl: null } }, setHistory: [{ number: 1, scoreA: 25, scoreB: 20, winner: 'A' }], flags: {}, lastEvent: { action: 'TIMEOUT_CALLED', team: 'B', payload: { type: 'TIMEOUT_CALLED', teamSide: 'AWAY' } } },
   'deciding-set': { current_set: 5, max_sets: 5, server: 'A', competitionName: 'National League', competitionLogoUrl: null, round: 'Final', match_no: 'M12', court: 'Court 1', teams: { A: { name: 'ELWAK WINGS', shortName: 'ELW', score: 8, sets: 2, timeoutsUsed: 0, timeoutsPerSet: 2, logoUrl: null }, B: { name: 'GHANA NAVY', shortName: 'NAVY', score: 6, sets: 2, timeoutsUsed: 1, timeoutsPerSet: 2, logoUrl: null } }, setHistory: [{ number: 1, scoreA: 25, scoreB: 20, winner: 'A' }, { number: 2, scoreA: 22, scoreB: 25, winner: 'B' }, { number: 3, scoreA: 25, scoreB: 19, winner: 'A' }, { number: 4, scoreA: 20, scoreB: 25, winner: 'B' }], flags: { isDecidingSet: true } },
   'long-names': { current_set: 1, max_sets: 5, server: 'A', competitionName: 'Greater Accra Metropolitan Volleyball Championship', competitionLogoUrl: null, round: 'Quarterfinal', match_no: 'M128', court: 'Main Arena Court 1', teams: { A: { name: 'GREATER ACCRA METROPOLITAN VOLLEYBALL CLUB', shortName: 'GAMVC', score: 23, sets: 0, timeoutsUsed: 0, timeoutsPerSet: 2, logoUrl: null }, B: { name: 'NORTHERN REGIONAL DEFENDERS UNITED', shortName: 'NRDU', score: 23, sets: 0, timeoutsUsed: 0, timeoutsPerSet: 2, logoUrl: null } }, setHistory: [], flags: {} },
+  'strong-colors': { current_set: 3, max_sets: 5, server: 'A', competitionName: 'Metropolitan Volleyball League', competitionLogoUrl: null, round: 'Championship Semifinal', match_no: 'M204', court: 'Main Arena Court 1', teams: { A: { name: 'YELLOW SUBMARINE VOLLEYBALL CLUB', shortName: 'YSVC', score: 24, sets: 1, timeoutsUsed: 1, timeoutsPerSet: 2, primaryColor: '#facc15', textColor: '#1a1a1a', logoUrl: null }, B: { name: 'AMBER COAST DEFENDERS UNITED', shortName: 'ACDU', score: 22, sets: 1, timeoutsUsed: 2, timeoutsPerSet: 2, primaryColor: '#f59e0b', textColor: '#1a1a1a', logoUrl: null } }, setHistory: [{ number: 1, scoreA: 25, scoreB: 20, winner: 'A' }, { number: 2, scoreA: 21, scoreB: 25, winner: 'B' }], flags: { setPoint: 'A' } },
   'missing-logos': { current_set: 2, max_sets: 5, server: 'A', competitionName: 'National League', competitionLogoUrl: null, round: 'Pool B', match_no: 'M3', court: 'Court 2', teams: { A: { name: 'HOME TEAM', shortName: 'HOME', score: 12, sets: 1, timeoutsUsed: 0, timeoutsPerSet: 2, logoUrl: null }, B: { name: 'AWAY TEAM', shortName: 'AWAY', score: 10, sets: 0, timeoutsUsed: 0, timeoutsPerSet: 2, logoUrl: null } }, setHistory: [{ number: 1, scoreA: 25, scoreB: 18, winner: 'A' }], flags: {} },
   '3-digit': { current_set: 5, max_sets: 5, server: 'A', competitionName: 'National League', competitionLogoUrl: null, round: 'Final', match_no: 'M99', court: 'Court 1', teams: { A: { name: 'TEAM ALPHA', shortName: 'ALP', score: 132, sets: 2, timeoutsUsed: 1, timeoutsPerSet: 2, logoUrl: null }, B: { name: 'TEAM BRAVO', shortName: 'BRV', score: 130, sets: 2, timeoutsUsed: 2, timeoutsPerSet: 2, logoUrl: null } }, setHistory: [{ number: 1, scoreA: 25, scoreB: 20, winner: 'A' }, { number: 2, scoreA: 22, scoreB: 25, winner: 'B' }, { number: 3, scoreA: 25, scoreB: 19, winner: 'A' }, { number: 4, scoreA: 20, scoreB: 25, winner: 'B' }], flags: { setPoint: 'A', isDecidingSet: true } },
   'score-9': { current_set: 1, max_sets: 5, server: 'A', competitionName: 'National League', competitionLogoUrl: null, round: 'Pool A', match_no: 'M1', court: 'Court 1', teams: { A: { name: 'HOME TEAM', shortName: 'HOME', score: 9, sets: 0, timeoutsUsed: 0, timeoutsPerSet: 2, logoUrl: null }, B: { name: 'AWAY TEAM', shortName: 'AWAY', score: 8, sets: 0, timeoutsUsed: 0, timeoutsPerSet: 2, logoUrl: null } }, setHistory: [], flags: {} },
@@ -102,11 +106,12 @@ export const ScorebugDesignerPage: React.FC = () => {
   const [scenario, setScenario] = useState(search.get('scenario') || 'mid-set');
   const [bg, setBg] = useState<'checker' | 'green' | 'video' | 'white'>('checker');
   const [previewFrame, setPreviewFrame] = useState<'1080p' | '720p' | 'vertical' | '21:9'>('1080p');
-  const [open, setOpen] = useState<Record<string, boolean>>({ Layout: true, Sizing: true, Shape: true, Stacked: true, Colors: false, Typography: false, Content: false, Animation: false, Sponsor: false });
+  const [open, setOpen] = useState<Record<string, boolean>>({ Layout: true, Placement: true, Sizing: true, Shape: true, Stacked: true, Colors: false, Typography: false, Content: false, Animation: false, Sponsor: false });
   const [liveEdit, setLiveEdit] = useState(false);
   const [applying, setApplying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [matchId, setMatchId] = useState(search.get('matchId') || currentMatchId || '');
+  const [previewBrand, setPreviewBrand] = useState<any>(null);
   const [history, setHistory] = useState<ScorebugThemeConfig[]>([]);
   const [future, setFuture] = useState<ScorebugThemeConfig[]>([]);
 
@@ -124,6 +129,21 @@ export const ScorebugDesignerPage: React.FC = () => {
 
   useEffect(() => { void loadThemes(); }, [loadThemes]);
   useEffect(() => { if (currentMatchId && !matchId) setMatchId(currentMatchId); }, [currentMatchId, matchId]);
+
+  // Resolve the brand the same way the live output does, so the designer
+  // preview matches the console preview and OBS for the same match. Without
+  // this, a competition stripe would only appear on air.
+  useEffect(() => {
+    const id = matchId.trim();
+    if (!id) { setPreviewBrand(null); return; }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      broadcastApi.getSceneState(id)
+        .then((scene) => { if (!cancelled) setPreviewBrand(scene?.brand ?? null); })
+        .catch(() => { if (!cancelled) setPreviewBrand(null); });
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(t); };
+  }, [matchId]);
 
   const selected = themes.find(t => t.id === selectedId) || themes[0] || (BUILTIN_SCOREBUG_THEMES[0] as any);
 
@@ -395,6 +415,40 @@ export const ScorebugDesignerPage: React.FC = () => {
             <div><Label>Shadow</Label><Select value={draft.shape.shadow} onChange={e => updateDraft(['shape','shadow'], e.target.value)}><option value="none">None</option><option value="soft">Soft</option><option value="medium">Medium</option><option value="strong">Strong</option></Select></div>
           </Section>
 
+          <Section title="Team color placement" open={!!open.Placement} onToggle={() => setOpen(o => ({ ...o, Placement: !o.Placement }))}>
+            <div className="text-xs text-fg-muted">Brand colours fill the blocks; team colours appear only in slanted separator stripes (or edge/logo accents where the variant has no slant).</div>
+            <div>
+              <Label>Placement</Label>
+              <Select value={draft.colors.teamColorPlacement} onChange={e => updateDraft(['colors','teamColorPlacement'], e.target.value as TeamColorPlacement)}>
+                <option value="full">Full team colour block (legacy)</option>
+                <option value="separatorStripe">Separator stripe (recommended)</option>
+                <option value="leftBar">Outer edge bar</option>
+                <option value="both">Outer bar + separator stripe</option>
+                <option value="logoRing">Logo ring</option>
+                <option value="underline">Underline</option>
+                <option value="none">Brand surface only</option>
+              </Select>
+              <div className="text-[11px] text-fg-muted mt-1">Applies to every variant. Bar, pill, set-table and side-panel variants fall back to an edge bar when there is no slanted cut.</div>
+            </div>
+            <div>
+              <Label>Stripe width ({draft.colors.stripeWidth}px)</Label>
+              <input type="range" min={6} max={24} value={draft.colors.stripeWidth} onChange={e => updateDraft(['colors','stripeWidth'], Number(e.target.value))} className="w-full" />
+            </div>
+            <div>
+              <Label>Stripe position</Label>
+              <Select value={draft.colors.stripePosition} onChange={e => updateDraft(['colors','stripePosition'], e.target.value)}>
+                <option value="inner">Inner (score cut)</option>
+                <option value="outer">Outer edge</option>
+                <option value="both">Both edges</option>
+              </Select>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {TEAM_COLOR_PLACEMENT_VALUES.map(p => (
+                <button key={p} type="button" onClick={() => updateDraft(['colors','teamColorPlacement'], p)} className={cn('px-2 py-1 rounded border text-[11px] font-semibold', draft.colors.teamColorPlacement === p ? 'border-accent bg-accent-subtle text-fg' : 'border-border bg-surface-sunken text-fg-muted hover:bg-surface-alt')}>{p}</button>
+              ))}
+            </div>
+          </Section>
+
           <Section title="Stacked" open={!!open.Stacked} onToggle={() => setOpen(o => ({ ...o, Stacked: !o.Stacked }))}>
             <div><Label>Compactness</Label><Select value={draft.stacked.compactness} onChange={e => updateDraft(['stacked','compactness'], e.target.value)}><option value="ultra">Ultra compact</option><option value="standard">Standard</option><option value="large">Large</option></Select></div>
             <div className="grid grid-cols-2 gap-2"><div><Label>Row height ({draft.stacked.rowHeight}px)</Label><Input type="number" min={36} max={64} value={draft.stacked.rowHeight} onChange={e => updateDraft(['stacked','rowHeight'], Number(e.target.value))} /></div><div><Label>Width ({draft.stacked.width}px)</Label><Input type="number" min={280} max={560} value={draft.stacked.width} onChange={e => updateDraft(['stacked','width'], Number(e.target.value))} /></div></div>
@@ -460,7 +514,7 @@ export const ScorebugDesignerPage: React.FC = () => {
           </Section>
 
           <Section title="Sponsor" open={!!open.Sponsor} onToggle={() => setOpen(o => ({ ...o, Sponsor: !o.Sponsor }))}>
-            <div><Label>Sponsor logo URL</Label><Input value={draft.content.sponsorLogoUrl || ''} onChange={e => updateDraft(['content','sponsorLogoUrl'], e.target.value || null)} placeholder="https://... or /uploads/..." /></div>
+            <UrlUploadInput label="Sponsor logo URL" value={draft.content.sponsorLogoUrl || ''} onChange={v => updateDraft(['content','sponsorLogoUrl'], v)} placeholder="https://... or /uploads/..." helpText="Upload writes to /uploads and fills the URL." />
             <div><Label>Sponsor slot</Label><Select value={draft.content.sponsorSlot} onChange={e => updateDraft(['content','sponsorSlot'], e.target.value)}><option value="none">None</option><option value="left">Left</option><option value="right">Right</option></Select></div>
           </Section>
         </div>
@@ -499,12 +553,12 @@ export const ScorebugDesignerPage: React.FC = () => {
                       </div>
                     )}
                     <div style={{ position: 'absolute', top: 54, bottom: 54, left: 54, width: `${draft.sizing?.maxWidthPercent ?? 45}%`, maxWidth: 'calc(100% - 108px)', border: '1px dashed rgba(245,158,11,0.35)', pointerEvents: 'none', zIndex: 4 }} />
-                    <ScorebugOverlay match={scenarioMatch} settings={previewSettings as any} status="LIVE" forceShow scoreFlash={scenario === 'set-point' || scenario === 'match-point' ? 'A' : null} timerEndsAt={timeoutEndsAt} banner={scenario === 'timeout' ? { text: 'TIMEOUT - NAVY', color: '#1d4ed8', textColor: '#fff', kind: 'timeout' } : scenario === 'set-point' ? { text: 'SET POINT - ELW', color: '#0ea5e9', textColor: '#fff', kind: 'set-point' } : scenario === 'match-point' ? { text: 'MATCH POINT - ELW', color: '#0ea5e9', textColor: '#fff', kind: 'match-point' } : null} />
+                    <ScorebugOverlay match={scenarioMatch} settings={previewSettings as any} status="LIVE" forceShow scoreFlash={scenario === 'set-point' || scenario === 'match-point' ? 'A' : null} timerEndsAt={timeoutEndsAt} brand={previewBrand} banner={scenario === 'timeout' ? { text: 'TIMEOUT - NAVY', color: '#1d4ed8', textColor: '#fff', kind: 'timeout' } : scenario === 'set-point' ? { text: 'SET POINT - ELW', color: '#0ea5e9', textColor: '#fff', kind: 'set-point' } : scenario === 'match-point' ? { text: 'MATCH POINT - ELW', color: '#0ea5e9', textColor: '#fff', kind: 'match-point' } : null} />
                   </div>
                 </ScaledStage>
               </div>
             </div>
-            <div className="text-xs text-fg-muted">Preview uses the real ScorebugOverlay. Safe-area and 45% width guides show when enabled. Scenarios: 0-0, mid-set, set-point, match-point, timeout, deciding-set, long-names, missing-logos, 3-digit.</div>
+            <div className="text-xs text-fg-muted">Preview uses the real ScorebugOverlay. Safe-area and 45% width guides show when enabled. Scenarios: 0-0, mid-set, set-point, match-point, timeout, deciding-set, long-names, strong-colors, missing-logos, 3-digit.</div>
           </Card>
         </div>
 

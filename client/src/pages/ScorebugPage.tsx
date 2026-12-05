@@ -170,7 +170,7 @@ export const ScorebugPage: React.FC = () => {
   }, [m?.flags?.setPoint, m?.flags?.matchPoint, m?.flags?.setWon, m?.flags?.courtSwitchDue, m?.lastEvent?.id, m?.lastEvent?.seq, m?.teams?.A?.score, m?.teams?.B?.score, scene?.scene, revision]);
 
   return (
-    <ScaledStage match={m} hideCursor bg={bg}>
+    <ScaledStage match={m} brand={(scene as any)?.brand} hideCursor bg={bg}>
       <OutputErrorBoundary onError={setLastError} resetKey={`${revision}:${m?.id || ''}:${scene?.version ?? 0}`}>
         <div style={{ width: 1920, height: 1080, position: 'relative', fontFamily: '"Barlow Condensed", Inter, sans-serif', background: 'transparent' }}>
           <ScorebugOverlay
@@ -179,6 +179,7 @@ export const ScorebugPage: React.FC = () => {
             status={status}
             scoreFlash={scoreFlash}
             banner={banner}
+            brand={(scene as any)?.brand}
             forceShow={useSampleData}
           />
         </div>

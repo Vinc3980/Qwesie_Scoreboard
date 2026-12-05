@@ -17,6 +17,12 @@ import {
   rosterReplaceSchema,
   lineupSetSchema,
   startSetSchema,
+  reopenSetSchema,
+  correctSetScoreSchema,
+  currentSetPointsSchema,
+  setsWonOverrideSchema,
+  setsWonRevertSchema,
+  revertAllSetsSchema,
 } from '@qwesie/shared';
 
 export const matchRouter = Router();
@@ -27,6 +33,7 @@ matchRouter.get('/', requireAuth, MatchController.listMatches);
 matchRouter.get('/history/analytics', requireAuth, MatchController.getHistory);
 matchRouter.get('/current', requireAuth, MatchController.getCurrentMatch);
 matchRouter.get('/active', requireAuth, MatchController.getActiveMatch);
+matchRouter.get('/audit', requireAuth, MatchController.getAudit);
 matchRouter.get('/current/analytics', requireAuth, MatchController.getAnalytics);
 matchRouter.get('/current/report', requireAuth, MatchController.getReport);
 matchRouter.get('/:id/readiness', requireAuth, MatchController.getReadiness);
@@ -58,8 +65,13 @@ matchRouter.post('/:id/end-set', scorer, MatchController.endSet);
 matchRouter.post('/:id/next-set/hold', scorer, MatchController.holdNextSetAutoStart);
 matchRouter.post('/:id/next-set/resume', scorer, MatchController.resumeNextSetAutoStart);
 matchRouter.post('/:id/next-set/start-now', scorer, MatchController.startNextSetNow);
-matchRouter.post('/:id/sets/:setNumber/reopen', scorer, MatchController.reopenSet);
-matchRouter.post('/:id/sets/:setNumber/correct', scorer, MatchController.correctSetScore);
+matchRouter.post('/:id/sets/:setNumber/reopen', scorer, validate(reopenSetSchema), MatchController.reopenSet);
+matchRouter.post('/:id/sets/:setNumber/correct', scorer, validate(correctSetScoreSchema), MatchController.correctSetScore);
+matchRouter.post('/:id/sets/current/points', scorer, validate(currentSetPointsSchema), MatchController.setCurrentSetPoints);
+matchRouter.post('/:id/sets/revert-all', scorer, validate(revertAllSetsSchema), MatchController.revertAllSetResults);
+matchRouter.post('/:id/sets-won/override', scorer, validate(setsWonOverrideSchema), MatchController.overrideSetsWon);
+matchRouter.post('/:id/sets-won/revert', scorer, validate(setsWonRevertSchema), MatchController.revertSetsWon);
+matchRouter.get('/:id/audit', requireAuth, MatchController.getAudit);
 matchRouter.post('/:id/setup', scorer, validate(matchSetupSchema), MatchController.setup);
 matchRouter.post('/:id/info', scorer, validate(matchInfoSchema), MatchController.info);
 matchRouter.post('/:id/status', scorer, MatchController.setStatus);
@@ -76,6 +88,10 @@ matchRouter.post('/end-set', scorer, MatchController.endSet);
 matchRouter.post('/next-set/hold', scorer, MatchController.holdNextSetAutoStart);
 matchRouter.post('/next-set/resume', scorer, MatchController.resumeNextSetAutoStart);
 matchRouter.post('/next-set/start-now', scorer, MatchController.startNextSetNow);
+matchRouter.post('/sets/current/points', scorer, validate(currentSetPointsSchema), MatchController.setCurrentSetPoints);
+matchRouter.post('/sets/revert-all', scorer, validate(revertAllSetsSchema), MatchController.revertAllSetResults);
+matchRouter.post('/sets-won/override', scorer, validate(setsWonOverrideSchema), MatchController.overrideSetsWon);
+matchRouter.post('/sets-won/revert', scorer, validate(setsWonRevertSchema), MatchController.revertSetsWon);
 matchRouter.post('/setup', scorer, validate(matchSetupSchema), MatchController.setup);
 matchRouter.post('/info', scorer, validate(matchInfoSchema), MatchController.info);
 matchRouter.post('/status', scorer, MatchController.setStatus);

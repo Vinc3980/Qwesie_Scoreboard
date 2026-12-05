@@ -121,6 +121,48 @@ export const startSetSchema = z.object({
   servingSide: z.enum(['A', 'B']).optional(),
 });
 
+export const reopenSetSchema = z.object({
+  reason: z.string().max(500).optional(),
+  confirmDiscardNextSet: z.boolean().optional(),
+});
+
+export const correctSetScoreSchema = z.object({
+  homePoints: z.number().int().min(0).max(199).optional(),
+  awayPoints: z.number().int().min(0).max(199).optional(),
+  winnerSide: z.enum(['A', 'B', 'HOME', 'AWAY']).optional(),
+  reason: z.string().min(1, 'Reason is required').max(500),
+  overrideRules: z.boolean().optional(),
+}).superRefine((d, ctx) => {
+  const hasHome = d.homePoints !== undefined;
+  const hasAway = d.awayPoints !== undefined;
+  if (hasHome !== hasAway) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide both homePoints and awayPoints' });
+  }
+  if (!(hasHome && hasAway) && !d.winnerSide) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide exact points or a winner side' });
+  }
+});
+
+export const currentSetPointsSchema = z.object({
+  homePoints: z.number().int().min(0).max(199),
+  awayPoints: z.number().int().min(0).max(199),
+  reason: z.string().max(500).optional(),
+});
+
+export const setsWonOverrideSchema = z.object({
+  home: z.number().int().min(0).max(20),
+  away: z.number().int().min(0).max(20),
+  reason: z.string().min(1, 'Reason is required').max(500),
+});
+
+export const setsWonRevertSchema = z.object({
+  reason: z.string().max(500).optional(),
+});
+
+export const revertAllSetsSchema = z.object({
+  reason: z.string().max(500).optional(),
+});
+
 export const matchInfoSchema = z.object({
   match_no: z.string().max(20).optional(),
   match_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD').optional(),

@@ -15,6 +15,7 @@ Use **stable per-court URLs** so you do not need to reconfigure OBS for each mat
 - Replace `<court>` with your court identifier/number (as used in the match, e.g. `1`).
 - These URLs follow the active match on that court. When no active match/data is available, outputs stay **transparent** (nothing on air) rather than showing an error.
 - Configure these once in OBS/vMix and keep them between matches.
+- Branding (competition colours, team-colour stripes, presets) is documented in [`SCOREBUG_BRANDING.md`](./SCOREBUG_BRANDING.md). The console preview and these outputs render the same resolved theme + brand.
 
 ### Other supported routes
 - **Per-match outputs (still supported):** `/broadcast/<matchId>/scorebug`, `/broadcast/<matchId>/graphics`, `/broadcast/<matchId>/all`

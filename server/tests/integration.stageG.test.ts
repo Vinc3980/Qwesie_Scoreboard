@@ -74,8 +74,8 @@ describe.runIf(RUN)('Stage G integration (requires test Postgres)', () => {
       division: 'Open',
       court: `Court-${suffix}`,
       match_no: `M-${suffix}`,
-      team_a_name: tA.name,
-      team_b_name: tB.name,
+      homeTeamId: tA.id,
+      awayTeamId: tB.id,
       team_a_color: '#111111',
       team_b_color: '#222222',
       rules: { sets_to_win: 3, points_per_set: 25, deciding_set_points: 15, win_by_two: true, cap: null, timeouts_per_set: 2, substitutions_per_set: 6 },
@@ -118,13 +118,32 @@ describe.runIf(RUN)('Stage G integration (requires test Postgres)', () => {
     state = await MatchService.replaceRoster(matchId, 'B', rosterB as any);
     expect(state).toBeTruthy();
 
-    state = await MatchService.setLineup(matchId, 'A', 1, { positions: homePlayers.slice(0, 6) } as any);
-    state = await MatchService.setLineup(matchId, 'B', 1, { positions: awayPlayers.slice(0, 6) } as any);
-    expect(state.playersOnCourt?.A?.length || 0).toBeGreaterThan(0);
-    expect(state.playersOnCourt?.B?.length || 0).toBeGreaterThan(0);
+    const lineupFor = (ids: string[]) => ids.slice(0, 6).map((playerId, i) => ({ rotationPos: i + 1, playerId }));
+    state = await MatchService.setLineup(matchId, 'A', 1, { players: lineupFor(homePlayers) } as any);
+    state = await MatchService.setLineup(matchId, 'B', 1, { players: lineupFor(awayPlayers) } as any);
+    expect(state).toBeTruthy();
 
     const readiness = await MatchService.getReadiness(matchId);
-    expect(readiness).toBeTruthy();
+    expect(readiness.ready).toBe(true);
+  });
+
+  it('roster: renamed players persist the new display name', async () => {
+    const original = await MatchService.getRoster(matchId, 'A');
+    const first = original[0];
+    await MatchService.replaceRoster(matchId, 'A', original.map((p, i) => ({
+      playerId: p.playerId,
+      jerseyNumber: p.jerseyNumber,
+      name: i === 0 ? 'Renamed Player' : p.name,
+      position: p.position,
+      isCaptain: p.isCaptain,
+      isLibero: p.isLibero,
+    })) as any);
+
+    const updated = await MatchService.getRoster(matchId, 'A');
+    expect(updated.find(p => p.playerId === first.playerId)?.name).toBe('Renamed Player');
+    const player = await prisma.player.findUnique({ where: { id: first.playerId } });
+    expect(player?.firstName).toBe('Renamed');
+    expect(player?.lastName).toBe('Player');
   });
 
   it('go-live and mutations: point, action, timeout, substitution update authoritative state', async () => {

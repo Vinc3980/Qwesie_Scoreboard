@@ -229,9 +229,29 @@ export const matchApi = {
     const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets/${setNumber}/reopen`, data || {});
     return toMutationResult(res);
   },
-  correctSetScore: async (matchId: string, setNumber: number, data: { homePoints: number; awayPoints: number; reason: string; overrideRules?: boolean }): Promise<MutationResult<MatchState>> => {
+  correctSetScore: async (matchId: string, setNumber: number, data: { homePoints?: number; awayPoints?: number; winnerSide?: 'A' | 'B' | 'HOME' | 'AWAY'; reason: string; overrideRules?: boolean }): Promise<MutationResult<MatchState>> => {
     const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets/${setNumber}/correct`, data);
     return toMutationResult(res);
+  },
+  setCurrentSetPoints: async (matchId: string, data: { homePoints: number; awayPoints: number; reason?: string }): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets/current/points`, data);
+    return toMutationResult(res);
+  },
+  overrideSetsWon: async (matchId: string, data: { home: number; away: number; reason: string }): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets-won/override`, data);
+    return toMutationResult(res);
+  },
+  revertSetsWon: async (matchId: string, data?: { reason?: string }): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets-won/revert`, data || {});
+    return toMutationResult(res);
+  },
+  revertAllSetResults: async (matchId: string, data?: { reason?: string }): Promise<MutationResult<MatchState>> => {
+    const res = await apiClient.post<ApiResponse<MatchState>>(`/matches/${matchId}/sets/revert-all`, data || {});
+    return toMutationResult(res);
+  },
+  getAudit: async (matchId: string): Promise<any[]> => {
+    const res = await apiClient.get<ApiResponse<any[]>>(`/matches/${matchId}/audit`);
+    return res.data.data;
   },
 
   setup: async (data: MatchSetupInput, matchId?: string): Promise<MutationResult<MatchState>> => {

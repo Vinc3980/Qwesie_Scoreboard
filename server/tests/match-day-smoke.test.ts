@@ -4,7 +4,10 @@ import { MatchService } from '../src/services/match.service.js';
 import { getCompetitionStandings } from '../src/services/standings.service.js';
 import { getPlayerLeaderboard } from '../src/services/playerLeaderboard.service.js';
 
-const hasDb = !!process.env.DATABASE_URL;
+// DB-backed smoke test. It mutates a real database and assumes a dedicated,
+// empty court, so it is opt-in: `RUN_DB_TESTS=1` plus DATABASE_URL. The default
+// suite stays hermetic (see also matchConcurrency.test.ts).
+const hasDb = process.env.RUN_DB_TESTS === '1' && !!process.env.DATABASE_URL;
 const describeDb = hasDb ? describe : describe.skip;
 
 describeDb('Match day smoke (DB-backed)', () => {
@@ -51,9 +54,13 @@ describeDb('Match day smoke (DB-backed)', () => {
       confirmSetEnd: true,
     } as any);
 
-    // attach players to match
-    for (const pid of homePlayerIds) await prisma.matchPlayer.create({ data: { matchId, playerId: pid, teamId: homeTeamId, side: 'HOME' } as any }).catch(() => {});
-    for (const pid of awayPlayerIds) await prisma.matchPlayer.create({ data: { matchId, playerId: pid, teamId: awayTeamId, side: 'AWAY' } as any }).catch(() => {});
+    // attach players to match roster
+    for (let i = 0; i < homePlayerIds.length; i++) {
+      await prisma.matchRoster.create({ data: { matchId, playerId: homePlayerIds[i], teamId: homeTeamId, side: 'HOME', jerseyNumber: i + 1 } as any }).catch(() => {});
+    }
+    for (let i = 0; i < awayPlayerIds.length; i++) {
+      await prisma.matchRoster.create({ data: { matchId, playerId: awayPlayerIds[i], teamId: awayTeamId, side: 'AWAY', jerseyNumber: i + 1 } as any }).catch(() => {});
+    }
 
     // set lineups
     await MatchService.setLineup(matchId, 'A', 1, { players: homePlayerIds.map((id, i) => ({ rotationPos: i + 1, playerId: id })) } as any).catch(() => {});

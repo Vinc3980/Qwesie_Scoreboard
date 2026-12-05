@@ -23,7 +23,7 @@ test.describe('Stacked scorebug', () => {
       },
     };
     const themes: any[] = [
-      { id: 'builtin-classic', name: 'Classic', description: 'Current Qwesie scorebug look.', config: { ...stacked.config, layout: { ...stacked.config.layout, variant: 'classic' } }, isDefault: true, isBuiltIn: true, readOnly: true, version: 1 },
+      { id: 'builtin-classic', name: 'Classic', description: 'Current Qwesie scorebug look.', config: { ...stackedTheme.config, layout: { ...stackedTheme.config.layout, variant: 'classic' } }, isDefault: true, isBuiltIn: true, readOnly: true, version: 1 },
       stackedTheme,
     ];
     const applyCalls: any[] = [];
@@ -60,12 +60,16 @@ test.describe('Stacked scorebug', () => {
     await expect(page.getByTestId('scorebug-designer-page')).toBeVisible({ timeout: 15000 });
     await page.getByText('Stacked Classic', { exact: true }).first().click();
     await expect(page.getByTestId('scorebug-stacked')).toBeVisible();
-    await expect(page.getByTestId('scorebug-stacked')).toContainText('NATIONAL LEAGUE');
-    await expect(page.getByTestId('scorebug-stacked')).toContainText('SET 1');
+    await expect(page.getByTestId('scorebug-stacked')).toContainText('National League');
+    await expect(page.getByTestId('scorebug-stacked')).toContainText('SET 2');
 
     await page.getByPlaceholder('Match id').fill(matchId);
     await page.getByRole('button', { name: 'Apply to this match' }).click();
     await expect.poll(() => applyCalls.length).toBeGreaterThan(0);
-    expect(applyCalls[0].themeId).toBe('builtin-stacked-classic');
+    // Built-in themes are read-only, so applying one first saves a copy and
+    // applies that copy. Verify the applied theme is still the stacked preset.
+    const applied = themes.find((t) => t.id === applyCalls[0].themeId);
+    expect(applied).toBeTruthy();
+    expect(applied.config.layout.variant).toBe('stacked');
   });
 });

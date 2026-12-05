@@ -396,4 +396,44 @@ export class MatchController {
       sendState(res, state, `Set ${setNumber} corrected`, buildAck(state, req.body));
     } catch (error) { next(error); }
   }
+
+  static async setCurrentSetPoints(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.setCurrentSetPoints(matchId, { ...(req.body || {}), actorUserId: req.user?.id, actorRole: (req.user as any)?.role });
+      sendState(res, state, 'Current set score updated', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async overrideSetsWon(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.overrideSetsWon(matchId, { ...(req.body || {}), actorUserId: req.user?.id, actorRole: (req.user as any)?.role });
+      sendState(res, state, 'Sets won overridden', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async revertSetsWon(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.revertSetsWonOverride(matchId, { ...(req.body || {}), actorUserId: req.user?.id, actorRole: (req.user as any)?.role });
+      sendState(res, state, 'Sets won reverted to computed value', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async revertAllSetResults(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const state = await MatchService.revertAllSetResults(matchId, { ...(req.body || {}), actorUserId: req.user?.id, actorRole: (req.user as any)?.role });
+      sendState(res, state, 'All set results reverted', buildAck(state, req.body));
+    } catch (error) { next(error); }
+  }
+
+  static async getAudit(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const matchId = req.params.id || await MatchService.getCurrentMatch();
+      const data = await MatchService.getMatchAudit(matchId);
+      sendState(res, data);
+    } catch (error) { next(error); }
+  }
 }

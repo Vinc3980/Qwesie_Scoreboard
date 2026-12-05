@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  TEAM_COLOR_PLACEMENT_VALUES,
+  STRIPE_POSITION_VALUES,
+  type TeamColorPlacement,
+  type StripePosition,
+} from '../brand/brand.js';
 
 export const SCOREBUG_THEME_SCHEMA_VERSION = 1;
 
@@ -59,6 +65,9 @@ export const scorebugColorsSchema = z.object({
   pointFlashB: hexOrCssColor.default('rgba(192,132,252,0.22)'),
   setPointAccent: hexOrCssColor.default('#f59e0b'),
   matchPointAccent: hexOrCssColor.default('#ef4444'),
+  teamColorPlacement: z.enum(TEAM_COLOR_PLACEMENT_VALUES).default('full'),
+  stripeWidth: z.number().int().min(6).max(24).default(12),
+  stripePosition: z.enum(STRIPE_POSITION_VALUES).default('inner'),
   opacity: z.number().finite().min(0.2).max(1).default(1),
 });
 
@@ -170,7 +179,10 @@ export const SCOREBUG_FONT_OPTIONS = [
 ] as const;
 
 export function defaultScorebugThemeConfig(): ScorebugThemeConfig {
-  return scorebugThemeConfigSchema.parse({});
+  // New themes default to the competition-brand surface with a team-colour
+  // separator stripe. Stored configs that predate this field parse as `full`
+  // (the legacy team-colour block), so existing custom themes are unchanged.
+  return scorebugThemeConfigSchema.parse({ colors: { teamColorPlacement: 'separatorStripe' } });
 }
 
 export function cloneScorebugThemeConfig(config: ScorebugThemeConfig): ScorebugThemeConfig {
@@ -179,13 +191,16 @@ export function cloneScorebugThemeConfig(config: ScorebugThemeConfig): ScorebugT
 
 function preset(name: string, description: string, patch: Partial<ScorebugThemeConfig>): ScorebugThemeRecord {
   const base = defaultScorebugThemeConfig();
+  // Built-in presets that predate the brand-stripe redesign keep the legacy
+  // full team-colour block unless they explicitly opt into a placement.
+  const legacyColors = { ...base.colors, teamColorPlacement: 'full' as const };
   const config = scorebugThemeConfigSchema.parse({
     ...base,
     ...patch,
     layout: { ...base.layout, ...(patch.layout || {}) },
     shape: { ...base.shape, ...(patch.shape || {}) },
     colors: {
-      ...base.colors,
+      ...legacyColors,
       ...(patch.colors || {}),
       teamA: { ...base.colors.teamA, ...((patch.colors as any)?.teamA || {}) },
       teamB: { ...base.colors.teamB, ...((patch.colors as any)?.teamB || {}) },
@@ -201,7 +216,7 @@ function preset(name: string, description: string, patch: Partial<ScorebugThemeC
     name,
     description,
     config,
-    isDefault: name === 'Classic',
+    isDefault: name === 'Brand + Team Stripe',
     competitionId: null,
     isBuiltIn: true,
     readOnly: true,
@@ -210,7 +225,17 @@ function preset(name: string, description: string, patch: Partial<ScorebugThemeC
 }
 
 export const BUILTIN_SCOREBUG_THEMES: ScorebugThemeRecord[] = [
-  preset('Classic', 'Current Qwesie scorebug look.', { sizing: { ...defaultScorebugThemeConfig().sizing, maxWidthPercent: 100 } }),
+  preset('Brand + Team Stripe', 'Competition brand surface with team-colour separator stripes (recommended).', {
+    colors: {
+      ...defaultScorebugThemeConfig().colors,
+      teamColorPlacement: 'separatorStripe',
+      stripeWidth: 12,
+      stripePosition: 'inner',
+    },
+    shape: { ...defaultScorebugThemeConfig().shape, preset: 'slanted', slantLeft: 14, slantRight: 0 },
+    sizing: { ...defaultScorebugThemeConfig().sizing, maxWidthPercent: 100 },
+  }),
+  preset('Classic', 'Current Qwesie scorebug look.', { colors: { ...defaultScorebugThemeConfig().colors, teamColorPlacement: 'full' }, sizing: { ...defaultScorebugThemeConfig().sizing, maxWidthPercent: 100 } }),
   preset('Compact', 'Smaller footprint for dense broadcasts.', {
     layout: { ...defaultScorebugThemeConfig().layout, variant: 'compact', scale: 0.95 },
     shape: { ...defaultScorebugThemeConfig().shape, slantLeft: 10 },
@@ -305,7 +330,47 @@ export type ScorebugThemeResolutionInput = {
 };
 
 export function resolveScorebugTheme(input: ScorebugThemeResolutionInput): ScorebugThemeRecord {
-  return input.matchOverrideTheme || input.competitionTheme || input.globalDefaultTheme || getBuiltinScorebugTheme('Classic');
+  return input.matchOverrideTheme || input.competitionTheme || input.globalDefaultTheme || getBuiltinScorebugTheme('Brand + Team Stripe');
+}
+
+/**
+ * Resolve the effective team-colour placement for a scorebug render.
+ *
+ * Precedence:
+ *  1. An explicit non-`full` theme placement (the designer chose a stripe).
+ *  2. An explicit brand-kit placement (competition branding).
+ *  3. The legacy `full` theme placement.
+ *
+ * Legacy `teamColorProminence` values are mapped to the closest new placement
+ * so existing brand kits/themes keep their accent bar look.
+ */
+export function resolveTeamColorPlacement(
+  theme: Pick<ScorebugThemeConfig, 'colors'>,
+  brand?: {
+    teamColorPlacement?: TeamColorPlacement;
+    teamColorProminence?: string;
+    stripeWidth?: number;
+    stripePosition?: StripePosition;
+    source?: string;
+  } | null,
+): { placement: TeamColorPlacement; stripeWidth: number; stripePosition: StripePosition } {
+  const themePlacement = theme?.colors?.teamColorPlacement ?? 'full';
+  const brandPlacement = brand?.teamColorPlacement;
+  const brandDrives = themePlacement === 'full' && !!brandPlacement;
+  let placement: TeamColorPlacement = themePlacement !== 'full'
+    ? themePlacement
+    : (brandPlacement || themePlacement);
+
+  const prominence = brand?.teamColorProminence || 'full';
+  if (placement === 'full' && prominence !== 'full') {
+    placement = prominence === 'none' ? 'none' : 'leftBar';
+  }
+
+  const stripeWidth = Math.max(6, Math.min(24, Math.round(
+    (brandDrives ? brand?.stripeWidth : undefined) ?? theme?.colors?.stripeWidth ?? 12,
+  )));
+  const stripePosition = (brandDrives ? brand?.stripePosition : undefined) ?? theme?.colors?.stripePosition ?? 'inner';
+  return { placement, stripeWidth, stripePosition };
 }
 
 export function migrateLegacyScorebugSettings(settings: any): Partial<ScorebugThemeConfig> {
@@ -338,6 +403,8 @@ export function scorebugThemeConfigFromLegacy(settings: any): ScorebugThemeConfi
   const patch = migrateLegacyScorebugSettings(settings);
   return scorebugThemeConfigSchema.parse({
     ...base,
+    // Legacy settings predate the brand-stripe redesign; keep their exact look.
+    colors: { ...base.colors, teamColorPlacement: 'full' as const },
     layout: { ...base.layout, ...(patch.layout || {}) },
     content: { ...base.content, ...(patch.content || {}) },
   });

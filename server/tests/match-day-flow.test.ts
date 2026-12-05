@@ -1,9 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../src/services/broadcast.service.js', () => ({ onMatchEventCommitted: vi.fn().mockResolvedValue(undefined) }));
 
 import { prisma } from '../src/config/database.js';
 import { MatchService } from '../src/services/match.service.js';
+
+// Prisma model delegates are proxies: spying on a method and then calling
+// `vi.restoreAllMocks()` deletes the method from the underlying delegate.
+// Capture the pristine delegate so each test can put it back.
+const realMatchDelegate = prisma.match;
 
 function makeMatch(overrides: any = {}) {
   return {
@@ -44,6 +49,11 @@ function makeMatch(overrides: any = {}) {
 describe('Match day flow - service', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    (prisma as any).match = realMatchDelegate;
+  });
+
+  afterEach(() => {
+    (prisma as any).match = realMatchDelegate;
   });
 
   it('marks set pendingEnd at winning condition when confirmSetEnd is true', async () => {
@@ -75,6 +85,7 @@ describe('Match day flow - service', () => {
       matchSet: { update: vi.fn().mockResolvedValue({}) },
       teamMatchStatistics: { update: vi.fn().mockResolvedValue({}) },
       playerMatchStatistics: { updateMany: vi.fn().mockResolvedValue({}) },
+      matchEvent: { findMany: vi.fn().mockResolvedValue([]) },
     };
     const ev = { id: 'e1', type: 'POINT_AWARDED', teamSide: 'HOME', payload: { setNumber: 1 } };
     await (MatchService as any).reverseEvent(tx, 'm1', ev, {});
@@ -97,6 +108,7 @@ describe('Match day flow - service', () => {
     vi.spyOn(MatchService as any, 'bumpRevision').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'createEvent').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'ensureDefaultLineupForSet').mockResolvedValue(undefined);
+    vi.spyOn(MatchService as any, 'scheduleNextSetAutoStartIfNeeded').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'emitAndGet').mockResolvedValue({ id: 'm1' } as any);
 
     await MatchService.endSet('m1');
@@ -109,12 +121,14 @@ describe('Match day flow - service', () => {
       { id: 's1', matchId: 'm1', setNumber: 1, homePoints: 25, awayPoints: 20, targetPoints: 25, minDifference: 2, status: 'COMPLETED', pendingEnd: false, winnerSide: 'HOME', servingSide: 'HOME' },
       { id: 's2', matchId: 'm1', setNumber: 2, homePoints: 0, awayPoints: 0, targetPoints: 25, minDifference: 2, status: 'READY', pendingEnd: false, winnerSide: null, servingSide: 'HOME' },
     ] });
-    vi.spyOn(prisma.match, 'findUnique').mockResolvedValue(pre as any);
     const tx: any = {
       match: { findUnique: vi.fn().mockResolvedValue(pre), update: vi.fn().mockResolvedValue({}) },
       matchSet: { update: vi.fn().mockResolvedValue({}) },
     };
     vi.spyOn(prisma, '$transaction').mockImplementation(async (fn: any) => fn(tx));
+    // Replace the delegate instead of spying on its method: restoring a spy on a
+    // Prisma model proxy deletes the method, breaking later tests in this file.
+    (prisma as any).match = { findUnique: vi.fn().mockResolvedValue(pre) };
     vi.spyOn(MatchService as any, 'createEvent').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'bumpRevision').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'emitAndGet').mockResolvedValue({ id: 'm1' } as any);
@@ -143,6 +157,7 @@ describe('Match day flow - service', () => {
     vi.spyOn(MatchService as any, 'bumpRevision').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'createEvent').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'ensureDefaultLineupForSet').mockResolvedValue(undefined);
+    vi.spyOn(MatchService as any, 'scheduleNextSetAutoStartIfNeeded').mockResolvedValue(undefined);
     vi.spyOn(MatchService as any, 'emitAndGet').mockResolvedValue({ id: 'm1' } as any);
 
     await MatchService.endSet('m1');

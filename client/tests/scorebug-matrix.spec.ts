@@ -82,18 +82,23 @@ test.describe('Scorebug matrix', () => {
 
       await page.goto(`/design/scorebug?scenario=${encodeURIComponent(c.scenario)}`, { waitUntil: 'domcontentloaded' });
       await expect(page.getByTestId('scorebug-designer-page')).toBeVisible({ timeout: 15000 });
-      await page.getByText(theme.name, { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+      const themeButton = page.getByRole('button').filter({ hasText: theme.name }).first();
+      await expect(themeButton).toBeVisible({ timeout: 10000 });
+      await themeButton.click();
       await expect(page.locator('[data-testid^="scorebug-variant-"], [data-testid="scorebug-stacked"]').first()).toBeVisible({ timeout: 10000 });
+      // Let the enter animation settle so the measured box is at its anchor.
+      await page.waitForTimeout(260);
 
       const box = await measureStageBox(page);
       expect(box).not.toBeNull();
       if (box) {
         const cap = isBar(c.variant) ? box.stageW - 96 : box.stageW * 0.45;
-        expect(box.w).toBeLessThanOrEqual(cap + 2);
-        expect(box.x).toBeGreaterThanOrEqual(48 - 2);
-        expect(box.y).toBeGreaterThanOrEqual(48 - 2);
-        expect(box.x + box.w).toBeLessThanOrEqual(box.stageW - 48 + 2);
-        expect(box.y + box.h).toBeLessThanOrEqual(box.stageH - 48 + 2);
+        const label = `${c.variant} scale=${c.scale} anchor=${c.anchor} scenario=${c.scenario} frame=${c.frame.name}`;
+        expect(box.w, label).toBeLessThanOrEqual(cap + 2);
+        expect(box.x, label).toBeGreaterThanOrEqual(48 - 2);
+        expect(box.y, label).toBeGreaterThanOrEqual(48 - 2);
+        expect(box.x + box.w, label).toBeLessThanOrEqual(box.stageW - 48 + 2);
+        expect(box.y + box.h, label).toBeLessThanOrEqual(box.stageH - 48 + 2);
       }
 
       const overflowCount = await page.evaluate(() => {

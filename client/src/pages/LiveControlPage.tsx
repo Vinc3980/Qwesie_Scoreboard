@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'framer-motion';
 import { SOCKET_EVENTS, MatchState } from '@qwesie/shared';
-import { Radio, Wifi, WifiOff, RotateCcw, Play, Monitor, ArrowLeftRight, Shield, Clock3, ChevronRight, Tv, Copy, ArrowRightCircle, XCircle, X, Eye, SlidersHorizontal, Coffee, TimerReset, RefreshCw, Layers, Gauge, ExternalLink } from 'lucide-react';
+import { Radio, Wifi, WifiOff, RotateCcw, Play, Monitor, ArrowLeftRight, Shield, Clock3, ChevronRight, Tv, Copy, ArrowRightCircle, XCircle, X, Eye, SlidersHorizontal, Coffee, TimerReset, RefreshCw, Layers, Gauge, ExternalLink, Pencil, History, Undo2 } from 'lucide-react';
 import { broadcastApi, lineupApi, matchApi, scorebugThemeApi, systemApi } from '../services/api.js';
 import { loadSettings } from './SettingsPage.js';
 import { getSocket } from '../services/socket.js';
@@ -150,13 +149,11 @@ const MonitorView: React.FC<{ match: any; scene: any; label: string; onAir?: boo
         {match ? (
           <ScaledStage fit="container" match={match} brand={(s as any)?.brand} hideCursor={false} bg="checker">
             <div style={{ width: 1920, height: 1080, position: 'relative', background: 'transparent' }}>
-              <AnimatePresence mode="wait">
-                {showGraphic && C ? (
-                  <motion.div key={`${template || activeScene}:${s.version ?? 0}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }} style={{ position: 'absolute', inset: 0 }}>
-                    <C match={match} scene={s} analytics={null} payload={s.payload || {}} template={template} />
-                  </motion.div>
-                ) : <motion.div key="clear" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} style={{ position: 'absolute', inset: 0 }} />}
-              </AnimatePresence>
+              {showGraphic && C ? (
+                <div key={`${template || activeScene}:${s.version ?? 0}`} style={{ position: 'absolute', inset: 0 }}>
+                  <C match={match} scene={s} analytics={null} payload={s.payload || {}} template={template} />
+                </div>
+              ) : <div key="clear" style={{ position: 'absolute', inset: 0 }} />}
               <ScorebugOverlay match={match} settings={scorebugSettings} status={String(match.status || '').toUpperCase()} forceShow={true} brand={(s as any)?.brand} />
             </div>
           </ScaledStage>
@@ -216,7 +213,14 @@ export const LiveControlPage: React.FC = () => {
   const [autoStartSecondsLeft, setAutoStartSecondsLeft] = useState<number | null>(null);
   const [setEndUndoToast, setSetEndUndoToast] = useState<{ setNumber: number; until: number } | null>(null);
   const [setMenuSet, setSetMenuSet] = useState<number | null>(null);
-  const [correctTarget, setCorrectTarget] = useState<{ setNumber: number; homePoints: number; awayPoints: number; reason: string; overrideRules: boolean } | null>(null);
+  const [correctTarget, setCorrectTarget] = useState<{ setNumber: number; mode: 'points' | 'winner'; homePoints: number; awayPoints: number; winnerSide: TeamKey | null; reason: string; overrideRules: boolean } | null>(null);
+  const [setsWonEdit, setSetsWonEdit] = useState<{ home: number; away: number; reason: string } | null>(null);
+  const [currentPointsEdit, setCurrentPointsEdit] = useState<{ homePoints: number; awayPoints: number; reason: string } | null>(null);
+  const [revertAllOpen, setRevertAllOpen] = useState(false);
+  const [revertAllReason, setRevertAllReason] = useState('');
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditRows, setAuditRows] = useState<any[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [startSetOpen, setStartSetOpen] = useState(false);
   const [startSetServing, setStartSetServing] = useState<TeamKey>('A');
   const [endSetEarlyOpen, setEndSetEarlyOpen] = useState(false);
@@ -813,11 +817,64 @@ export const LiveControlPage: React.FC = () => {
   const onCorrectSetScore = async () => {
     if (!matchId || !correctTarget) return;
     try {
-      const r = await matchApi.correctSetScore(matchId, correctTarget.setNumber, { homePoints: Number(correctTarget.homePoints), awayPoints: Number(correctTarget.awayPoints), reason: correctTarget.reason, overrideRules: !!correctTarget.overrideRules });
+      const body = correctTarget.mode === 'winner' && correctTarget.winnerSide
+        ? { winnerSide: correctTarget.winnerSide, reason: correctTarget.reason, overrideRules: !!correctTarget.overrideRules }
+        : { homePoints: Number(correctTarget.homePoints), awayPoints: Number(correctTarget.awayPoints), reason: correctTarget.reason, overrideRules: !!correctTarget.overrideRules };
+      const r = await matchApi.correctSetScore(matchId, correctTarget.setNumber, body as any);
       if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state);
       notify.success(`Set ${correctTarget.setNumber} corrected`);
       setCorrectTarget(null);
     } catch(e:any){ notify.error(e?.message || 'Failed to correct set score'); }
+  };
+  const onSetCurrentPoints = async () => {
+    if (!matchId || !currentPointsEdit) return;
+    try {
+      const r = await matchApi.setCurrentSetPoints(matchId, {
+        homePoints: Number(currentPointsEdit.homePoints),
+        awayPoints: Number(currentPointsEdit.awayPoints),
+        reason: currentPointsEdit.reason.trim() || undefined,
+      });
+      if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state);
+      notify.success(`Set ${match?.current_set ?? ''} score updated`);
+      setCurrentPointsEdit(null);
+    } catch (e:any) { notify.error(e?.message || 'Failed to update current set score'); }
+  };
+  const onOverrideSetsWon = async () => {
+    if (!matchId || !setsWonEdit) return;
+    try {
+      const r = await matchApi.overrideSetsWon(matchId, { home: Number(setsWonEdit.home), away: Number(setsWonEdit.away), reason: setsWonEdit.reason });
+      if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state);
+      notify.success('Sets won overridden');
+      setSetsWonEdit(null);
+    } catch (e:any) { notify.error(e?.message || 'Failed to override sets won'); }
+  };
+  const onRevertSetsWon = async () => {
+    if (!matchId) return;
+    try {
+      const r = await matchApi.revertSetsWon(matchId, {});
+      if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state);
+      notify.success('Sets won reverted to computed value');
+      setSetsWonEdit(null);
+    } catch (e:any) { notify.error(e?.message || 'Failed to revert sets won'); }
+  };
+  const onRevertAllSetResults = async () => {
+    if (!matchId) return;
+    if (!window.confirm('Revert ALL set results? Scores, winners, events and stats for this match will be cleared. This is audited.')) return;
+    try {
+      const r = await matchApi.revertAllSetResults(matchId, { reason: revertAllReason.trim() || undefined });
+      if ((r as any)?.state) matchStateStore.ingestState(matchId, (r as any).state);
+      notify.success('All set results reverted');
+      setRevertAllOpen(false);
+      setRevertAllReason('');
+    } catch (e:any) { notify.error(e?.message || 'Failed to revert set results'); }
+  };
+  const openAudit = async () => {
+    if (!matchId) return;
+    setAuditOpen(true);
+    setAuditLoading(true);
+    try { setAuditRows(await matchApi.getAudit(matchId)); }
+    catch (e:any) { notify.error(e?.message || 'Failed to load audit log'); }
+    finally { setAuditLoading(false); }
   };
   const onResumeMatch = async () => {
     if (!matchId) return;
@@ -967,6 +1024,13 @@ export const LiveControlPage: React.FC = () => {
   );
 
   const A = match.teams.A, B = match.teams.B;
+  // Sets won: `teams.*.sets` already reflects any manual override. Keep the
+  // computed (from completed sets) value alongside so the operator can see the
+  // difference and revert.
+  const setsWonOverride = (match as any).setsWonOverride as { home: number; away: number; reason?: string | null; at?: string | null } | null | undefined;
+  const setsWonComputed = ((match as any).setsWonComputed as { home: number; away: number } | undefined) || { home: A.sets ?? 0, away: B.sets ?? 0 };
+  const setsOverridden = !!setsWonOverride;
+  const openSetsWonEditor = () => setSetsWonEdit({ home: Number(A.sets ?? 0), away: Number(B.sets ?? 0), reason: '' });
   const flagChip = match.flags?.matchPoint ? `MATCH POINT ${match.flags.matchPoint}` : match.flags?.setPoint ? `SET POINT ${match.flags.setPoint}` : null;
   const onAir = clients ? { sb: clients.scorebug > 0, gfx: clients.graphics > 0 } : { sb: false, gfx: false };
   const programOnAir = !!(scene?.template || (scene?.scene && scene.scene !== 'PLAY'));
@@ -1115,7 +1179,13 @@ export const LiveControlPage: React.FC = () => {
             <div>
               <div className="text-xs uppercase tracking-widest text-fg-muted">Break / Set interval</div>
               <div className="text-4xl font-black tabular-nums text-fg"><CountdownText endsAt={scene?.timerEndsAt} /></div>
-              <div className="text-2xl font-black"><span className="text-info">{A.sets}</span><span className="text-fg-subtle"> - </span><span className="text-teamB">{B.sets}</span></div>
+              <div className="flex items-center gap-2">
+                <div className="text-2xl font-black"><span className="text-info">{A.sets}</span><span className="text-fg-subtle"> - </span><span className="text-teamB">{B.sets}</span></div>
+                {setsOverridden && (
+                  <Badge variant="warning" title={`Overridden${setsWonOverride?.reason ? `: ${setsWonOverride.reason}` : ''} · computed ${setsWonComputed.home}-${setsWonComputed.away}`}>OVR</Badge>
+                )}
+                <Button size="sm" variant="ghost" onClick={openSetsWonEditor} title="Edit sets won" className="px-1.5 py-0.5"><Pencil className="w-3.5 h-3.5" /></Button>
+              </div>
               <div className="text-sm text-fg-muted">Set summary: {setSummary}</div>
               <div className="rounded-lg border border-warning/30 bg-warning-subtle p-2 text-warning text-sm mt-2">
                 {match.status === 'BETWEEN_SETS' || match.status === 'READY' || match.status === 'SCHEDULED'
@@ -1273,15 +1343,41 @@ export const LiveControlPage: React.FC = () => {
             <Button size="sm" variant="outline" onClick={()=>onCorrection('B', -1)} disabled={!canMinus('B')} className="px-1.5 py-0.5 text-xs">-1</Button>
             <span className="font-bold text-teamB">{B.score}</span>
             <Button size="sm" variant="outline" onClick={()=>onPoint('B')} disabled={!canPlay} className="px-1.5 py-0.5 text-xs">+1</Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setCurrentPointsEdit({ homePoints: Number(A.score || 0), awayPoints: Number(B.score || 0), reason: '' })}
+              disabled={match.status === 'COMPLETED' || match.status === 'CANCELLED'}
+              title="Edit current set points"
+              className="px-1.5 py-0.5"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={openSetsWonEditor}
+              title={setsOverridden ? `Sets won overridden (computed ${setsWonComputed.home}-${setsWonComputed.away}). Click to edit.` : 'Edit sets won'}
+              className="px-1.5 py-0.5"
+            >
+              <span className="text-xs font-bold">S</span><Pencil className="w-3 h-3" />
+            </Button>
           </div>
           {steps.map((st, i) => {
             const setNum = st.key.startsWith('s') ? Number(st.key.slice(1)) : null;
-            const clickable = !!setNum && st.done;
+            const isActiveSet = !!setNum && setNum === match.current_set && match.status !== 'COMPLETED' && match.status !== 'CANCELLED';
+            const clickable = !!setNum && (st.done || isActiveSet);
+            const onChipClick = !clickable || !setNum
+              ? undefined
+              : st.done
+                ? () => setSetMenuSet(setNum)
+                : () => setCurrentPointsEdit({ homePoints: Number(A.score || 0), awayPoints: Number(B.score || 0), reason: '' });
             return (
             <React.Fragment key={st.key}>
               {i > 0 && <span className="text-fg-subtle">›</span>}
-              <span onClick={clickable ? () => setSetMenuSet(setNum) : undefined} className={cn('px-2 py-1 rounded-md border whitespace-nowrap', st.active ? 'bg-accent text-accent-fg border-accent font-bold' : st.done ? 'bg-surface-alt text-fg border-border' : 'bg-surface-sunken text-fg-muted border-border', clickable && 'cursor-pointer hover:ring-1 hover:ring-accent/50')}>
+              <span onClick={onChipClick} title={clickable ? (st.done ? 'Edit set result' : 'Edit current set points') : undefined} className={cn('px-2 py-1 rounded-md border whitespace-nowrap', st.active ? 'bg-accent text-accent-fg border-accent font-bold' : st.done ? 'bg-surface-alt text-fg border-border' : 'bg-surface-sunken text-fg-muted border-border', clickable && 'cursor-pointer hover:ring-1 hover:ring-accent/50')}>
                 {st.label}{st.sub ? <span className={cn('ml-1', st.active ? 'text-accent-fg/80' : 'text-fg-muted')}>{st.sub}</span> : null}
+                {clickable && <Pencil className="inline-block w-3 h-3 ml-1 opacity-70" />}
               </span>
             </React.Fragment>
           ); })}
@@ -1321,7 +1417,13 @@ export const LiveControlPage: React.FC = () => {
           {renderTeamHalf('A')}
           <div className="min-h-0 flex flex-col gap-1.5 rounded-xl border border-border bg-surface-sunken p-2">
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-1.5 text-center">
-              <div className="text-[11px] tracking-widest text-fg-muted">SET {match.current_set} · SETS {A.sets}-{B.sets}</div>
+              <div className="flex items-center justify-center gap-1.5 text-[11px] tracking-widest text-fg-muted">
+                <span>SET {match.current_set} · SETS {A.sets}-{B.sets}</span>
+                {setsOverridden && (
+                  <Badge variant="warning" title={`Overridden${setsWonOverride?.reason ? `: ${setsWonOverride.reason}` : ''} · computed ${setsWonComputed.home}-${setsWonComputed.away}`}>OVR</Badge>
+                )}
+                <button type="button" onClick={openSetsWonEditor} title="Edit sets won" className="text-fg-subtle hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-focus rounded"><Pencil className="w-3 h-3" /></button>
+              </div>
               <div className="flex items-center justify-center gap-2">
                 <div className="flex flex-col gap-1">
                   <Button size="sm" variant="outline" onClick={()=>onPoint('A')} disabled={!canPlay} className="px-2 py-1">+1</Button>
@@ -1801,6 +1903,11 @@ export const LiveControlPage: React.FC = () => {
                 <div className="text-xs text-fg-muted">Set score</div>
                 <div className="text-2xl font-black text-fg">{scoreText}</div>
                 <div className="text-sm text-fg-muted">{winner ? `${winner.shortName || winner.name} won set ${sNum}` : `Set ${sNum}`}</div>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  <Button size="sm" variant="outline" onClick={() => { setSetSummarySet(null); setCorrectTarget({ setNumber: sNum, mode: 'points', homePoints: Number(hist?.scoreA ?? curA), awayPoints: Number(hist?.scoreB ?? curB), winnerSide: null, reason: '', overrideRules: false }); }}><Pencil className="w-3.5 h-3.5" />Edit result</Button>
+                  {hist?.winner && <Button size="sm" variant="outline" onClick={() => { setSetSummarySet(null); void onReopenSet(sNum); }}><Undo2 className="w-3.5 h-3.5" />Reopen (revert)</Button>}
+                  <Button size="sm" variant="outline" onClick={() => void openAudit()}><History className="w-3.5 h-3.5" />Audit</Button>
+                </div>
               </div>
               {autoSeq.active && autoSeq.phase === 'result' && (
                 <div className="rounded-lg border border-accent/30 bg-accent/10 p-3 text-sm">
@@ -1858,7 +1965,10 @@ export const LiveControlPage: React.FC = () => {
                 <Button variant="outline" onClick={() => { void cancelAutoSequence({ unlock: true }); void startBreak(); }}>Start break timer and slate</Button>
                 {match.status !== 'COMPLETED' ? <Button variant="primary" onClick={() => { void cancelAutoSequence({ unlock: true }); setSetSummarySet(null); openStartSetDialog(); }}>Start Set {Math.min((sNum || 1) + 1, match.max_sets || 5)}</Button> : <Button variant="primary" onClick={() => void loadPreview({ template: 'FINAL_MATCH_RESULT', payload: {}, autoReturn: false })}>Show final result</Button>}
               </div>
-              {match.status === 'COMPLETED' && <Button variant="danger" onClick={async () => { try { await send(makeOp({ kind:'status', key:'status-complete', status:'COMPLETED', clientEventId: uuid() })); } catch {} }}>End match</Button>}
+              <div className="flex flex-wrap gap-2">
+                {match.status === 'COMPLETED' && <Button variant="danger" onClick={async () => { try { await send(makeOp({ kind:'status', key:'status-complete', status:'COMPLETED', clientEventId: uuid() })); } catch {} }}>End match</Button>}
+                <Button variant="outline" className="text-danger border-danger/40" onClick={() => { setSetSummarySet(null); setRevertAllReason(''); setRevertAllOpen(true); }} title="Clear all set results, events, and stats for this match">Revert all set results…</Button>
+              </div>
               <div className="flex justify-end"><Button variant="ghost" onClick={() => { setSetSummarySet(null); setBreakView(false); }}>Back to scoreboard</Button></div>
             </div>
           );
@@ -1914,23 +2024,151 @@ export const LiveControlPage: React.FC = () => {
         <div className="space-y-3">
           <div className="text-sm text-fg-muted">Choose an action for this completed set. Changes are audited and standings/stats will be recomputed.</div>
           <div className="flex gap-2 flex-wrap">
-            <Button variant="outline" onClick={() => { const n = setMenuSet!; setSetMenuSet(null); void onReopenSet(n); }}>Reopen set</Button>
-            <Button variant="outline" onClick={() => { const n = setMenuSet!; const h = (match?.setHistory || []).find((s:any)=>s.number===n); setCorrectTarget({ setNumber: n, homePoints: Number(h?.scoreA ?? 0), awayPoints: Number(h?.scoreB ?? 0), reason: '', overrideRules: false }); setSetMenuSet(null); }}>Edit score</Button>
+            <Button variant="outline" onClick={() => { const n = setMenuSet!; setSetMenuSet(null); void onReopenSet(n); }}>Reopen set (revert)</Button>
+            <Button variant="outline" onClick={() => { const n = setMenuSet!; const h = (match?.setHistory || []).find((s:any)=>s.number===n); setCorrectTarget({ setNumber: n, mode: 'points', homePoints: Number(h?.scoreA ?? 0), awayPoints: Number(h?.scoreB ?? 0), winnerSide: null, reason: '', overrideRules: false }); setSetMenuSet(null); }}>Edit exact points</Button>
+            <Button variant="outline" onClick={() => { const n = setMenuSet!; setCorrectTarget({ setNumber: n, mode: 'winner', homePoints: 0, awayPoints: 0, winnerSide: null, reason: '', overrideRules: false }); setSetMenuSet(null); }}>Change winner only</Button>
+            <Button variant="outline" onClick={() => { setSetMenuSet(null); void openAudit(); }}><History className="w-3.5 h-3.5" />Audit log</Button>
           </div>
           <div className="flex justify-end"><Button variant="ghost" onClick={() => setSetMenuSet(null)}>Close</Button></div>
         </div>
       </Modal>
 
-      <Modal isOpen={!!correctTarget} onClose={() => setCorrectTarget(null)} title={correctTarget ? `Edit Set ${correctTarget.setNumber} score` : 'Edit score'}>
+      <Modal isOpen={!!correctTarget} onClose={() => setCorrectTarget(null)} title={correctTarget ? `Edit Set ${correctTarget.setNumber} result` : 'Edit result'}>
         {correctTarget && <div className="space-y-3">
           <div className="grid grid-cols-2 gap-2">
-            <div><Label>{match?.teams?.A?.shortName || 'Home'} points</Label><Input type="number" min={0} value={correctTarget.homePoints} onChange={e=>setCorrectTarget({...correctTarget, homePoints: Number(e.target.value)||0})} /></div>
-            <div><Label>{match?.teams?.B?.shortName || 'Away'} points</Label><Input type="number" min={0} value={correctTarget.awayPoints} onChange={e=>setCorrectTarget({...correctTarget, awayPoints: Number(e.target.value)||0})} /></div>
+            <button type="button" onClick={() => setCorrectTarget({ ...correctTarget, mode: 'points' })} className={cn('rounded-lg border px-3 py-2 text-sm font-semibold', correctTarget.mode === 'points' ? 'border-accent bg-accent/10 text-fg' : 'border-border bg-surface-sunken text-fg-muted')}>Exact points</button>
+            <button type="button" onClick={() => setCorrectTarget({ ...correctTarget, mode: 'winner' })} className={cn('rounded-lg border px-3 py-2 text-sm font-semibold', correctTarget.mode === 'winner' ? 'border-accent bg-accent/10 text-fg' : 'border-border bg-surface-sunken text-fg-muted')}>Winner only</button>
           </div>
+          {correctTarget.mode === 'points' ? (
+            <div className="grid grid-cols-2 gap-2">
+              <div><Label>{match?.teams?.A?.shortName || 'Home'} points</Label><Input type="number" min={0} value={correctTarget.homePoints} onChange={e=>setCorrectTarget({...correctTarget, homePoints: Number(e.target.value)||0})} /></div>
+              <div><Label>{match?.teams?.B?.shortName || 'Away'} points</Label><Input type="number" min={0} value={correctTarget.awayPoints} onChange={e=>setCorrectTarget({...correctTarget, awayPoints: Number(e.target.value)||0})} /></div>
+            </div>
+          ) : (
+            <div>
+              <Label>Winning side</Label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['A','B'] as TeamKey[]).map((side) => (
+                  <button key={side} type="button" onClick={() => setCorrectTarget({ ...correctTarget, winnerSide: side })} className={cn('rounded-lg border px-3 py-2 text-sm font-semibold', correctTarget.winnerSide === side ? 'border-accent bg-accent/10 text-fg' : 'border-border bg-surface-sunken text-fg-muted')}>
+                    {match?.teams?.[side]?.shortName || side}
+                  </button>
+                ))}
+              </div>
+              <div className="text-xs text-fg-muted mt-1">Keeps the current score if that side already led; otherwise swaps the scores so the chosen side wins.</div>
+            </div>
+          )}
           <div><Label>Reason (required)</Label><Input value={correctTarget.reason} onChange={e=>setCorrectTarget({...correctTarget, reason: e.target.value})} placeholder="e.g. scorekeeping correction" /></div>
           <label className="flex items-center gap-2 text-sm text-fg-muted"><input type="checkbox" checked={!!correctTarget.overrideRules} onChange={e=>setCorrectTarget({...correctTarget, overrideRules: e.target.checked})} /> Override target/two-point rule (requires reason)</label>
-          <div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setCorrectTarget(null)}>Cancel</Button><Button variant="primary" onClick={()=>void onCorrectSetScore()} disabled={!correctTarget.reason.trim()}>Save correction</Button></div>
+          <div className="flex justify-end gap-2"><Button variant="outline" onClick={()=>setCorrectTarget(null)}>Cancel</Button><Button variant="primary" onClick={()=>void onCorrectSetScore()} disabled={!correctTarget.reason.trim() || (correctTarget.mode === 'winner' && !correctTarget.winnerSide)}>Save correction</Button></div>
         </div>}
+      </Modal>
+
+      <Modal isOpen={!!setsWonEdit} onClose={() => setSetsWonEdit(null)} title="Edit sets won">
+        {setsWonEdit && <div className="space-y-3">
+          <div className="rounded-lg border border-border bg-surface-sunken p-3 text-sm">
+            <div className="text-fg-muted">Computed from completed sets</div>
+            <div className="text-lg font-black text-fg tabular-nums">{setsWonComputed.home} - {setsWonComputed.away}</div>
+            {setsOverridden && (
+              <div className="mt-1 text-xs text-warning">
+                Currently overridden to {A.sets}-{B.sets}{setsWonOverride?.reason ? ` (${setsWonOverride.reason})` : ''}.
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {(['A','B'] as TeamKey[]).map((side) => {
+              const key = side === 'A' ? 'home' : 'away';
+              const team = side === 'A' ? A : B;
+              return (
+                <div key={side}>
+                  <Label>{team.shortName || team.name || side}</Label>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setSetsWonEdit(s => s ? ({ ...s, [key]: Math.max(0, Number(s[key]) - 1) }) : s)} disabled={Number(setsWonEdit[key]) <= 0}>-</Button>
+                    <Input type="number" min={0} value={setsWonEdit[key]} onChange={e => setSetsWonEdit(s => s ? ({ ...s, [key]: Math.max(0, Number(e.target.value) || 0) }) : s)} className="text-center font-bold" />
+                    <Button size="sm" variant="outline" onClick={() => setSetsWonEdit(s => s ? ({ ...s, [key]: Number(s[key]) + 1 }) : s)}>+</Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div><Label>Reason (required)</Label><Input value={setsWonEdit.reason} onChange={e => setSetsWonEdit(s => s ? ({ ...s, reason: e.target.value }) : s)} placeholder="e.g. forfeited set recorded incorrectly" /></div>
+          <div className="flex flex-wrap justify-between gap-2">
+            <Button variant="outline" onClick={() => void onRevertSetsWon()} disabled={!setsOverridden}>Revert to computed</Button>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setSetsWonEdit(null)}>Cancel</Button>
+              <Button variant="primary" onClick={() => void onOverrideSetsWon()} disabled={!setsWonEdit.reason.trim()}>Save override</Button>
+            </div>
+          </div>
+        </div>}
+      </Modal>
+
+      <Modal isOpen={!!currentPointsEdit} onClose={() => setCurrentPointsEdit(null)} title={`Edit current set points${match.status === 'COMPLETED' || match.status === 'CANCELLED' ? ' (match ended)' : ''}`}>
+        {currentPointsEdit && <div className="space-y-3">
+          <div className="text-sm text-fg-muted">Set the exact points for the current set (Set {match.current_set}). This records a correction and updates stats; the set winner is recalculated.</div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label>{A.shortName || A.name || 'Home'} points</Label><Input type="number" min={0} value={currentPointsEdit.homePoints} onChange={e => setCurrentPointsEdit(s => s ? ({ ...s, homePoints: Math.max(0, Number(e.target.value) || 0) }) : s)} /></div>
+            <div><Label>{B.shortName || B.name || 'Away'} points</Label><Input type="number" min={0} value={currentPointsEdit.awayPoints} onChange={e => setCurrentPointsEdit(s => s ? ({ ...s, awayPoints: Math.max(0, Number(e.target.value) || 0) }) : s)} /></div>
+          </div>
+          <div><Label>Reason (optional)</Label><Input value={currentPointsEdit.reason} onChange={e => setCurrentPointsEdit(s => s ? ({ ...s, reason: e.target.value }) : s)} placeholder="e.g. scoreboard was behind" /></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setCurrentPointsEdit(null)}>Cancel</Button>
+            <Button variant="primary" onClick={() => void onSetCurrentPoints()} disabled={match.status === 'COMPLETED' || match.status === 'CANCELLED'}>Save points</Button>
+          </div>
+        </div>}
+      </Modal>
+
+      <Modal isOpen={revertAllOpen} onClose={() => setRevertAllOpen(false)} title="Revert all set results">
+        <div className="space-y-3">
+          <div className="rounded-lg border border-danger/40 bg-danger-subtle p-3 text-sm text-danger">
+            This clears every set score and winner, all events, timeouts, substitutions and match statistics for this match, and resets it to READY. Rosters and lineups are kept. This action is audited and cannot be undone.
+          </div>
+          <div><Label>Reason (optional)</Label><Input value={revertAllReason} onChange={e => setRevertAllReason(e.target.value)} placeholder="e.g. wrong match selected" /></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setRevertAllOpen(false)}>Cancel</Button>
+            <Button variant="danger" onClick={() => void onRevertAllSetResults()}>Revert all set results</Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal isOpen={auditOpen} onClose={() => setAuditOpen(false)} title="Match audit log">
+        <div className="space-y-3">
+          {auditLoading && <div className="text-sm text-fg-muted">Loading audit entries…</div>}
+          {!auditLoading && auditRows.length === 0 && <div className="text-sm text-fg-muted">No audit entries recorded for this match yet.</div>}
+          <div className="max-h-[60vh] overflow-auto divide-y divide-border rounded-lg border border-border">
+            {auditRows.map((r: any) => {
+              const reason = r?.metadata?.reason || r?.after?.reason || null;
+              const when = r?.createdAt ? new Date(r.createdAt).toLocaleString() : '';
+              const actor = r?.actor?.name || r?.actor?.username || 'System';
+              const fmt = (v: any) => {
+                if (v == null) return '—';
+                if (typeof v === 'object') {
+                  const pick: string[] = [];
+                  if (v.homePoints != null || v.awayPoints != null) pick.push(`${v.homePoints ?? '?'}-${v.awayPoints ?? '?'}`);
+                  if (v.winnerSide) pick.push(`W:${v.winnerSide}`);
+                  if (v.setsWonHome != null || v.setsWonAway != null) pick.push(`sets ${v.setsWonHome ?? '?'}-${v.setsWonAway ?? '?'}`);
+                  if (v.status) pick.push(String(v.status));
+                  return pick.length ? pick.join(' · ') : JSON.stringify(v);
+                }
+                return String(v);
+              };
+              return (
+                <div key={r.id} className="p-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={r.action === 'REVERSE' ? 'danger' : r.action === 'CORRECTION' ? 'warning' : 'neutral'}>{r.action}</Badge>
+                    <span className="text-fg-muted">{r.entityType}</span>
+                    <span className="ml-auto text-fg-subtle">{when}</span>
+                  </div>
+                  <div className="mt-1 text-fg"><span className="text-fg-muted">Before:</span> {fmt(r.before)} <span className="text-fg-muted ml-2">After:</span> {fmt(r.after)}</div>
+                  {reason && <div className="text-fg-muted mt-0.5">Reason: {reason}</div>}
+                  <div className="text-fg-subtle mt-0.5">By {actor}{r.actor?.role ? ` · ${r.actor.role}` : ''}</div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => void openAudit()}>Refresh</Button>
+            <Button variant="outline" onClick={() => setAuditOpen(false)}>Close</Button>
+          </div>
+        </div>
       </Modal>
 
       <OutputsPanel open={outputsOpen} onClose={()=>setOutputsOpen(false)} matchId={matchId} court={match?.court} />

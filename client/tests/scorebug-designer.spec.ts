@@ -54,7 +54,7 @@ test.describe('Scorebug Designer', () => {
 
     await page.goto('/design/scorebug', { waitUntil: 'domcontentloaded' });
     await expect(page.getByTestId('scorebug-designer-page')).toBeVisible({ timeout: 15000 });
-    await expect(page.getByText('Scorebug Designer')).toBeVisible();
+    await expect(page.getByTestId('scorebug-designer-page').getByText('Scorebug Designer')).toBeVisible();
 
     // Create/save as new
     await page.getByRole('button', { name: 'Save as new' }).click();
@@ -78,7 +78,7 @@ test.describe('Scorebug Designer', () => {
     await page.locator('input[type="file"][accept="application/json"]').setInputFiles({
       name: 'theme.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)),
     });
-    await expect(page.getByText('Imported Theme')).toBeVisible();
+    await expect(page.locator('input[type="text"], input:not([type])').first()).toHaveValue('Imported Theme');
 
     // Delete (select a non-builtin)
     const custom = themes.find(t => !t.isBuiltIn);

@@ -147,6 +147,16 @@ export interface MatchState {
     B: number[];
   };
   setHistory: SetHistoryItem[];
+  /** Manual match-level sets-won override. When set, `teams.*.sets` reflects this value. */
+  setsWonOverride?: {
+    home: number;
+    away: number;
+    reason?: string | null;
+    actorUserId?: string | null;
+    at?: string | null;
+  } | null;
+  /** Sets won derived from completed sets, before any manual override. */
+  setsWonComputed?: { home: number; away: number };
   server: TeamId;
   tournament: string;
   competitionName?: string | null;
@@ -402,6 +412,9 @@ export interface OutputSceneState {
     logoDarkUrl?: string | null;
     fontFamily?: string;
     teamColorProminence: 'none' | 'thin' | 'chip' | 'medium' | 'full';
+    teamColorPlacement?: 'full' | 'separatorStripe' | 'leftBar' | 'both' | 'logoRing' | 'underline' | 'none';
+    stripeWidth?: number;
+    stripePosition?: 'inner' | 'outer' | 'both';
     source: 'match' | 'theme' | 'competition' | 'global' | 'default';
   } | null;
   lock: boolean;

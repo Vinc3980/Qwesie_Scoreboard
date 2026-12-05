@@ -755,6 +755,18 @@ export class MatchService {
           // ensure attached to team
           if (p.teamId !== teamId) await tx.player.update({ where: { id: playerId }, data: { teamId } });
           if (e.jerseyNumber != null) await tx.player.update({ where: { id: playerId }, data: { jerseyNumber: e.jerseyNumber } }).catch(()=>{});
+          const nextName = String(e.name || '').trim();
+          if (nextName && nextName !== p.displayName) {
+            const parts = nextName.split(/\s+/);
+            await tx.player.update({
+              where: { id: playerId },
+              data: {
+                displayName: nextName,
+                firstName: parts[0] || p.firstName,
+                lastName: parts.length > 1 ? parts.slice(1).join(' ') : '',
+              },
+            });
+          }
         } else {
           const name = String(e.name || '').trim();
           if (!name) throw new AppError('name is required for quick-add players without playerId', 400);
@@ -1454,6 +1466,32 @@ export class MatchService {
     return null;
   }
 
+  /**
+   * Resolve the sets-won values for a match. Completed sets are the computed
+   * source of truth; an optional `setsWonOverride` (manual edit) wins for
+   * display and match-status decisions until it is reverted.
+   */
+  private static setsWonInfo(match: any, sets: any[]) {
+    let computedHome = 0;
+    let computedAway = 0;
+    for (const s of (sets || [])) {
+      if (s?.status === 'COMPLETED') {
+        if (s.winnerSide === 'HOME') computedHome++;
+        else if (s.winnerSide === 'AWAY') computedAway++;
+      }
+    }
+    const ov: any = (match as any)?.setsWonOverride;
+    const overridden = !!ov && Number.isFinite(Number(ov.home)) && Number.isFinite(Number(ov.away));
+    return {
+      computedHome,
+      computedAway,
+      home: overridden ? Math.max(0, Math.floor(Number(ov.home))) : computedHome,
+      away: overridden ? Math.max(0, Math.floor(Number(ov.away))) : computedAway,
+      overridden,
+      override: overridden ? ov : null,
+    };
+  }
+
   private static resolveMatchWinnerSide(match: any, sets: any[], setsWonHome: number, setsWonAway: number): Side | null {
     if (setsWonHome > setsWonAway) return 'HOME';
     if (setsWonAway > setsWonHome) return 'AWAY';
@@ -1473,20 +1511,34 @@ export class MatchService {
     await this.safeUpdate(tx, 'matchSet', { where: { id: set.id }, data: { status: 'COMPLETED', winnerSide, pendingEnd: false } as any });
     const setsWonHome = winnerSide === 'HOME' ? match.setsWonHome + 1 : match.setsWonHome;
     const setsWonAway = winnerSide === 'AWAY' ? match.setsWonAway + 1 : match.setsWonAway;
+    // If an operator has manually overridden sets won, keep the override in
+    // step with newly completed sets instead of silently discarding it.
+    const ov: any = (match as any).setsWonOverride;
+    const nextOverride = ov && Number.isFinite(Number(ov.home)) && Number.isFinite(Number(ov.away))
+      ? {
+          ...ov,
+          home: Math.max(0, Number(ov.home) + (winnerSide === 'HOME' ? 1 : 0)),
+          away: Math.max(0, Number(ov.away) + (winnerSide === 'AWAY' ? 1 : 0)),
+          at: new Date().toISOString(),
+        }
+      : null;
+    const overrideData = nextOverride ? { setsWonOverride: nextOverride as any } : {};
+    const effHome = nextOverride ? nextOverride.home : setsWonHome;
+    const effAway = nextOverride ? nextOverride.away : setsWonAway;
     await this.createEvent(tx, match.id, { setId: set.id, type: 'SET_COMPLETED', teamSide: winnerSide, payload: { setNumber: set.setNumber } });
 
     const playAllSets = !!(match as any).playAllSets;
     const limit = Number((match as any).setsToPlay || match.bestOfSets || 5);
-    const clinched = !playAllSets && (setsWonHome >= match.setsToWin || setsWonAway >= match.setsToWin);
+    const clinched = !playAllSets && (effHome >= match.setsToWin || effAway >= match.setsToWin);
     const reachedLimit = set.setNumber >= limit;
 
     if (clinched || reachedLimit) {
       const allSets = Array.isArray(match.sets) ? match.sets.map((s: any) => s.setNumber === set.setNumber ? { ...s, status: 'COMPLETED', winnerSide, homePoints: set.homePoints, awayPoints: set.awayPoints } : s) : [set];
-      const resolvedWinner = this.resolveMatchWinnerSide(match, allSets, setsWonHome, setsWonAway);
-      await tx.match.update({ where: { id: match.id }, data: { status: 'COMPLETED', winnerSide: resolvedWinner, setsWonHome, setsWonAway, endedAt: new Date(), nextSetAutoStartAt: null, nextSetAutoStartSetNumber: null, nextSetAutoStartHeld: false } as any });
+      const resolvedWinner = this.resolveMatchWinnerSide(match, allSets, effHome, effAway);
+      await tx.match.update({ where: { id: match.id }, data: { status: 'COMPLETED', winnerSide: resolvedWinner, setsWonHome, setsWonAway, ...overrideData, endedAt: new Date(), nextSetAutoStartAt: null, nextSetAutoStartSetNumber: null, nextSetAutoStartHeld: false } as any });
       const totals = allSets.reduce((acc: any, s: any) => { acc.HOME += Number(s.homePoints||0); acc.AWAY += Number(s.awayPoints||0); return acc; }, { HOME: 0, AWAY: 0 });
-      await this.createEvent(tx, match.id, { setId: set.id, type: 'MATCH_COMPLETED', teamSide: resolvedWinner, payload: { setsWonHome, setsWonAway, totalPoints: totals, playAllSets } });
-      return { setCompleted: true, matchCompleted: true, setsWonHome, setsWonAway };
+      await this.createEvent(tx, match.id, { setId: set.id, type: 'MATCH_COMPLETED', teamSide: resolvedWinner, payload: { setsWonHome: effHome, setsWonAway: effAway, totalPoints: totals, playAllSets } });
+      return { setCompleted: true, matchCompleted: true, setsWonHome: effHome, setsWonAway: effAway };
     }
 
     const nextSetNumber = set.setNumber + 1;
@@ -1497,10 +1549,10 @@ export class MatchService {
     const breakSec = Math.max(0, Number((match as any).breakDurationSeconds ?? 180));
     const shouldSchedule = ['CONFIRM_THEN_AUTO','FULL_AUTO'].includes(mode) && autoStartNextSet;
     const nextSetAutoStartAt = shouldSchedule ? new Date(Date.now() + breakSec * 1000) : null;
-    await tx.match.update({ where: { id: match.id }, data: { status: 'BETWEEN_SETS', currentSetNumber: nextSetNumber, setsWonHome, setsWonAway, servingSide: winnerSide, nextSetAutoStartAt, nextSetAutoStartSetNumber: nextSetNumber, nextSetAutoStartHeld: false } as any });
+    await tx.match.update({ where: { id: match.id }, data: { status: 'BETWEEN_SETS', currentSetNumber: nextSetNumber, setsWonHome, setsWonAway, ...overrideData, servingSide: winnerSide, nextSetAutoStartAt, nextSetAutoStartSetNumber: nextSetNumber, nextSetAutoStartHeld: false } as any });
     await tx.matchSet.updateMany({ where: { matchId: match.id, setNumber: nextSetNumber }, data: { status: 'READY', servingSide: winnerSide } });
     await this.createEvent(tx, match.id, { type: 'MATCH_STATUS_CHANGED', payload: { status: 'BETWEEN_SETS', nextSetNumber } });
-    return { setCompleted: true, matchCompleted: false, setsWonHome, setsWonAway, nextSetNumber };
+    return { setCompleted: true, matchCompleted: false, setsWonHome: effHome, setsWonAway: effAway, nextSetNumber };
   }
 
   private static async applyCorrectionPoint(tx: Tx, match: any, team: TeamId, opts?: any) {
@@ -1796,7 +1848,7 @@ export class MatchService {
     await tx.teamMatchStatistics.deleteMany({ where: { matchId } }).catch(() => {});
     await tx.playerMatchStatistics.deleteMany({ where: { matchId } }).catch(() => {});
     await tx.teamMatchStatistics.createMany({ data: [{ matchId, side: 'HOME' as any }, { matchId, side: 'AWAY' as any }], skipDuplicates: true }).catch(() => {});
-    const events = await tx.matchEvent.findMany({ where: { matchId }, orderBy: [{ sequence: 'asc' }, { createdAt: 'asc' }] });
+    const events = await tx.matchEvent.findMany({ where: { matchId }, orderBy: [{ sequenceNumber: 'asc' }, { createdAt: 'asc' }] });
     for (const ev of events) {
       const p: any = ev.payload || {};
       const side = ev.teamSide as Side | null;
@@ -1828,12 +1880,15 @@ export class MatchService {
     const match: any = await tx.match.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
     if (!match) throw new AppError('Match not found', 404);
     const sets = match.sets as any[];
-    let setsWonHome = 0, setsWonAway = 0;
-    for (const s of sets) if (s.status === 'COMPLETED') { if (s.winnerSide === 'HOME') setsWonHome++; if (s.winnerSide === 'AWAY') setsWonAway++; }
+    const info = this.setsWonInfo(match, sets);
+    const setsWonHome = info.computedHome;
+    const setsWonAway = info.computedAway;
+    const effHome = info.home;
+    const effAway = info.away;
     const playAllSets = !!match.playAllSets;
     const limit = Number(match.setsToPlay || match.bestOfSets || 5);
     const completedCount = sets.filter(s => s.status === 'COMPLETED').length;
-    const clinched = !playAllSets && (setsWonHome >= match.setsToWin || setsWonAway >= match.setsToWin);
+    const clinched = !playAllSets && (effHome >= match.setsToWin || effAway >= match.setsToWin);
     const reachedLimit = completedCount >= limit && sets.slice(0, limit).every(s => s.status === 'COMPLETED');
     const liveSet = sets.find(s => s.status === 'LIVE');
     const readySet = sets.find(s => ['READY', 'PENDING'].includes(s.status) && s.setNumber <= limit);
@@ -1845,7 +1900,7 @@ export class MatchService {
     let nextSetAutoStartHeld = false;
     if (clinched || reachedLimit) {
       status = 'COMPLETED';
-      winnerSide = this.resolveMatchWinnerSide(match, sets, setsWonHome, setsWonAway);
+      winnerSide = this.resolveMatchWinnerSide(match, sets, effHome, effAway);
     } else if (liveSet) {
       status = 'LIVE'; currentSetNumber = liveSet.setNumber;
     } else if (readySet) {
@@ -1897,10 +1952,10 @@ export class MatchService {
         const before = { status: match.status, setsWonHome: match.setsWonHome, setsWonAway: match.setsWonAway, winnerSide: match.winnerSide, currentSetNumber: match.currentSetNumber };
         await tx.matchSet.update({ where: { id: set.id }, data: { status: 'LIVE', winnerSide: null, endedAt: null, pendingEnd: false } as any });
         // clear any auto-start/break state
-        await tx.match.update({ where: { id: matchId }, data: { nextSetAutoStartAt: null, nextSetAutoStartSetNumber: null, nextSetAutoStartHeld: false } as any });
+        await tx.match.update({ where: { id: matchId }, data: { nextSetAutoStartAt: null, nextSetAutoStartSetNumber: null, nextSetAutoStartHeld: false, setsWonOverride: null } as any });
 
         const ev = await this.createEvent(tx, matchId, { setId: set.id, type: 'SET_REOPENED' as any, payload: { setNumber, reason: opts?.reason || null, discardedLaterSets: !!nextStarted } });
-        await this.writeAudit(tx, { matchId, eventId: ev?.id, actorUserId: opts?.actorUserId, action: 'OTHER' as any, entityType: 'MatchSet', entityId: set.id, before, after: { reopenedSet: setNumber }, metadata: { reason: opts?.reason || null } });
+        await this.writeAudit(tx, { matchId, eventId: ev?.id, actorUserId: opts?.actorUserId, action: 'STATUS_CHANGE' as any, entityType: 'MatchSet', entityId: set.id, before, after: { reopenedSet: setNumber }, metadata: { reason: opts?.reason || null } });
 
         const recomputed = await this.recomputeMatchFromSets(tx, matchId);
         // Ensure reopened set is LIVE and match LIVE
@@ -1915,7 +1970,7 @@ export class MatchService {
     });
   }
 
-  static async correctSetScore(matchId: string, setNumber: number, opts: { homePoints: number; awayPoints: number; reason?: string; overrideRules?: boolean; actorUserId?: string; actorRole?: string }): Promise<MatchState> {
+  static async correctSetScore(matchId: string, setNumber: number, opts: { homePoints?: number; awayPoints?: number; winnerSide?: Side | 'A' | 'B'; reason?: string; overrideRules?: boolean; actorUserId?: string; actorRole?: string }): Promise<MatchState> {
     return withMatchWrite(matchId, async () => {
       await this.tx(async (tx) => {
         await lockMatchRow(tx, matchId);
@@ -1926,21 +1981,50 @@ export class MatchService {
         if (set.status !== 'COMPLETED') throw new AppError('Only completed sets can be corrected', 400);
         const reason = String(opts?.reason || '').trim();
         if (!reason) throw new AppError('Reason is required', 400);
-        const homePoints = Math.max(0, Number(opts.homePoints));
-        const awayPoints = Math.max(0, Number(opts.awayPoints));
+
+        const requestedWinner: Side | null = opts?.winnerSide
+          ? (String(opts.winnerSide).toUpperCase() === 'A' || String(opts.winnerSide).toUpperCase() === 'HOME' ? 'HOME' : 'AWAY')
+          : null;
+
+        let homePoints = opts?.homePoints;
+        let awayPoints = opts?.awayPoints;
+        if (homePoints == null || awayPoints == null) {
+          if (!requestedWinner) throw new AppError('Provide exact points or a winner side', 400);
+          // Winner-only edit: preserve the score if the chosen side already led,
+          // otherwise swap the two scores so the chosen side wins.
+          const curHome = Number(set.homePoints || 0);
+          const curAway = Number(set.awayPoints || 0);
+          if (curHome === curAway) {
+            const target = Math.max(1, Number(set.targetPoints || 25));
+            const loser = Math.max(0, target - Math.max(1, Number(set.minDifference || 2)));
+            homePoints = requestedWinner === 'HOME' ? target : loser;
+            awayPoints = requestedWinner === 'AWAY' ? target : loser;
+          } else if ((curHome > curAway ? 'HOME' : 'AWAY') === requestedWinner) {
+            homePoints = curHome;
+            awayPoints = curAway;
+          } else {
+            homePoints = curAway;
+            awayPoints = curHome;
+          }
+        }
+        homePoints = Math.max(0, Math.floor(Number(homePoints)));
+        awayPoints = Math.max(0, Math.floor(Number(awayPoints)));
+        if (!Number.isFinite(homePoints) || !Number.isFinite(awayPoints)) throw new AppError('Invalid set score', 400);
         if (homePoints === awayPoints) throw new AppError('Set cannot be tied', 400);
+        const winnerSide: Side = homePoints > awayPoints ? 'HOME' : 'AWAY';
+        if (requestedWinner && winnerSide !== requestedWinner) throw new AppError('Winner side does not match the provided points', 400);
+
         const override = !!opts.overrideRules;
         if (!override) {
           const diff = Math.abs(homePoints - awayPoints);
           if (diff < Number(set.minDifference || 2)) throw new AppError('Two-point difference required (or provide overrideRules with reason)', 400);
           if (homePoints < Number(set.targetPoints) && awayPoints < Number(set.targetPoints)) throw new AppError('Winning target not reached (or provide overrideRules with reason)', 400);
         }
-        const winnerSide: Side = homePoints > awayPoints ? 'HOME' : 'AWAY';
         const before = { homePoints: set.homePoints, awayPoints: set.awayPoints, winnerSide: set.winnerSide };
         clearNextSetAutoStartTimer(matchId);
         clearFullAutoEndTimer(matchId);
         await tx.matchSet.update({ where: { id: set.id }, data: { homePoints, awayPoints, winnerSide, pendingEnd: false, endedAt: set.endedAt || new Date() } as any });
-        await tx.match.update({ where: { id: matchId }, data: { nextSetAutoStartAt: null, nextSetAutoStartSetNumber: null, nextSetAutoStartHeld: false } as any });
+        await tx.match.update({ where: { id: matchId }, data: { nextSetAutoStartAt: null, nextSetAutoStartSetNumber: null, nextSetAutoStartHeld: false, setsWonOverride: null } as any });
         const ev = await this.createEvent(tx, matchId, { setId: set.id, type: 'CORRECTION' as any, teamSide: winnerSide, payload: { kind: 'set_score_correction', setNumber, before, after: { homePoints, awayPoints, winnerSide }, reason, overrideRules: override } });
         await this.writeAudit(tx, { matchId, eventId: ev?.id, actorUserId: opts?.actorUserId, action: 'CORRECTION' as any, entityType: 'MatchSet', entityId: set.id, before, after: { homePoints, awayPoints, winnerSide }, metadata: { reason, overrideRules: override } });
         await this.recomputeMatchFromSets(tx, matchId);
@@ -1951,6 +2035,161 @@ export class MatchService {
       await onMatchEventCommitted(matchId, 'MATCH_STATUS_CHANGED');
       return this.emitAndGet(matchId);
     });
+  }
+
+  static async overrideSetsWon(matchId: string, opts: { home: number; away: number; reason?: string; actorUserId?: string; actorRole?: string }): Promise<MatchState> {
+    return withMatchWrite(matchId, async () => {
+      let competitionId: string | null = null;
+      await this.tx(async (tx) => {
+        await lockMatchRow(tx, matchId);
+        const match: any = await tx.match.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
+        if (!match) throw new AppError('Match not found', 404);
+        const reason = String(opts?.reason || '').trim();
+        if (!reason) throw new AppError('Reason is required', 400);
+        const home = Math.max(0, Math.floor(Number(opts?.home)));
+        const away = Math.max(0, Math.floor(Number(opts?.away)));
+        if (!Number.isFinite(home) || !Number.isFinite(away)) throw new AppError('Invalid sets-won values', 400);
+        competitionId = match.competitionId || null;
+        const before = this.setsWonInfo(match, match.sets);
+        const override = { home, away, reason, actorUserId: opts?.actorUserId || null, at: new Date().toISOString() };
+        clearNextSetAutoStartTimer(matchId);
+        clearFullAutoEndTimer(matchId);
+        await tx.match.update({ where: { id: matchId }, data: { setsWonOverride: override as any, nextSetAutoStartAt: null, nextSetAutoStartSetNumber: null, nextSetAutoStartHeld: false } as any });
+        const ev = await this.createEvent(tx, matchId, { type: 'CORRECTION' as any, payload: { kind: 'sets_won_override', before: { home: before.home, away: before.away }, after: { home, away }, reason } });
+        await this.writeAudit(tx, { matchId, eventId: ev?.id, actorUserId: opts?.actorUserId, action: 'CORRECTION' as any, entityType: 'Match', entityId: matchId, before: { setsWonHome: before.home, setsWonAway: before.away }, after: { setsWonHome: home, setsWonAway: away }, metadata: { reason, kind: 'sets_won_override' } });
+        await this.recomputeMatchFromSets(tx, matchId);
+        await this.bumpRevision(tx, matchId);
+      });
+      if (competitionId) { invalidateStandingsCache(competitionId); invalidatePlayerLeaderboardCache(competitionId); }
+      await onMatchEventCommitted(matchId, 'MATCH_STATUS_CHANGED');
+      return this.emitAndGet(matchId);
+    });
+  }
+
+  static async revertSetsWonOverride(matchId: string, opts?: { reason?: string; actorUserId?: string; actorRole?: string }): Promise<MatchState> {
+    return withMatchWrite(matchId, async () => {
+      let competitionId: string | null = null;
+      await this.tx(async (tx) => {
+        await lockMatchRow(tx, matchId);
+        const match: any = await tx.match.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
+        if (!match) throw new AppError('Match not found', 404);
+        competitionId = match.competitionId || null;
+        const before = this.setsWonInfo(match, match.sets);
+        if (!before.overridden) return;
+        await tx.match.update({ where: { id: matchId }, data: { setsWonOverride: null } as any });
+        const ev = await this.createEvent(tx, matchId, { type: 'CORRECTION' as any, payload: { kind: 'sets_won_override_revert', before: { home: before.home, away: before.away }, after: { home: before.computedHome, away: before.computedAway }, reason: opts?.reason || null } });
+        await this.writeAudit(tx, { matchId, eventId: ev?.id, actorUserId: opts?.actorUserId, action: 'REVERSE' as any, entityType: 'Match', entityId: matchId, before: { setsWonHome: before.home, setsWonAway: before.away }, after: { setsWonHome: before.computedHome, setsWonAway: before.computedAway }, metadata: { reason: opts?.reason || null, kind: 'sets_won_override_revert' } });
+        await this.recomputeMatchFromSets(tx, matchId);
+        await this.bumpRevision(tx, matchId);
+      });
+      if (competitionId) { invalidateStandingsCache(competitionId); invalidatePlayerLeaderboardCache(competitionId); }
+      await onMatchEventCommitted(matchId, 'MATCH_STATUS_CHANGED');
+      return this.emitAndGet(matchId);
+    });
+  }
+
+  static async setCurrentSetPoints(matchId: string, opts: { homePoints: number; awayPoints: number; reason?: string; actorUserId?: string; actorRole?: string }): Promise<MatchState> {
+    return withMatchWrite(matchId, async () => {
+      await this.tx(async (tx) => {
+        await lockMatchRow(tx, matchId);
+        const match: any = await tx.match.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
+        if (!match) throw new AppError('Match not found', 404);
+        if (['COMPLETED', 'CANCELLED'].includes(match.status)) throw new AppError('Match has finished.', 400);
+        const set = (match.sets as any[]).find((s: any) => s.setNumber === match.currentSetNumber);
+        if (!set) throw new AppError('Current set not found', 500);
+        if (set.status === 'COMPLETED') throw new AppError('Current set is completed', 400);
+        const homePoints = Math.max(0, Math.floor(Number(opts?.homePoints)));
+        const awayPoints = Math.max(0, Math.floor(Number(opts?.awayPoints)));
+        if (!Number.isFinite(homePoints) || !Number.isFinite(awayPoints)) throw new AppError('Invalid set score', 400);
+        const before = { homePoints: set.homePoints, awayPoints: set.awayPoints };
+        const deltaHome = homePoints - Number(set.homePoints || 0);
+        const deltaAway = awayPoints - Number(set.awayPoints || 0);
+        const winner = this.isSetWon(homePoints, awayPoints, set.targetPoints, set.minDifference);
+        const transitionMode = String((match as any).setTransitionMode || ((match as any).confirmSetEnd !== false ? 'MANUAL' : 'FULL_AUTO'));
+        const pendingEnd = !!winner && transitionMode !== 'OFF';
+        await tx.matchSet.update({ where: { id: set.id }, data: { homePoints, awayPoints, pendingEnd, status: match.status === 'BETWEEN_SETS' ? 'LIVE' : set.status } as any });
+        if (deltaHome) await tx.teamMatchStatistics.update({ where: { matchId_side: { matchId, side: 'HOME' } }, data: { points: { increment: deltaHome } } as any }).catch(() => {});
+        if (deltaAway) await tx.teamMatchStatistics.update({ where: { matchId_side: { matchId, side: 'AWAY' } }, data: { points: { increment: deltaAway } } as any }).catch(() => {});
+        if (match.status === 'BETWEEN_SETS') await tx.match.update({ where: { id: matchId }, data: { status: 'LIVE' } as any });
+        const ev = await this.createEvent(tx, matchId, { setId: set.id, type: 'CORRECTION' as any, payload: { kind: 'current_set_points_edit', setNumber: set.setNumber, before, after: { homePoints, awayPoints }, reason: opts?.reason || null } });
+        await this.writeAudit(tx, { matchId, eventId: ev?.id, actorUserId: opts?.actorUserId, action: 'CORRECTION' as any, entityType: 'MatchSet', entityId: set.id, before, after: { homePoints, awayPoints }, metadata: { reason: opts?.reason || null, kind: 'current_set_points_edit' } });
+        await this.bumpRevision(tx, matchId);
+      });
+      await onMatchEventCommitted(matchId, 'CORRECTION');
+      return this.emitAndGet(matchId);
+    });
+  }
+
+  static async revertAllSetResults(matchId: string, opts?: { reason?: string; actorUserId?: string; actorRole?: string }): Promise<MatchState> {
+    return withMatchWrite(matchId, async () => {
+      let competitionId: string | null = null;
+      await this.tx(async (tx) => {
+        await lockMatchRow(tx, matchId);
+        const match: any = await tx.match.findUnique({ where: { id: matchId }, include: { sets: { orderBy: { setNumber: 'asc' } } } });
+        if (!match) throw new AppError('Match not found', 404);
+        competitionId = match.competitionId || null;
+        const before = {
+          status: match.status,
+          setsWonHome: match.setsWonHome,
+          setsWonAway: match.setsWonAway,
+          sets: (match.sets as any[]).map((s: any) => ({ setNumber: s.setNumber, homePoints: s.homePoints, awayPoints: s.awayPoints, winnerSide: s.winnerSide, status: s.status })),
+        };
+        clearNextSetAutoStartTimer(matchId);
+        clearFullAutoEndTimer(matchId);
+        await tx.matchEvent.deleteMany({ where: { matchId } });
+        await tx.timeout.deleteMany({ where: { matchId } }).catch(() => {});
+        await tx.substitution.deleteMany({ where: { matchId } }).catch(() => {});
+        await tx.teamMatchStatistics.deleteMany({ where: { matchId } }).catch(() => {});
+        await tx.playerMatchStatistics.deleteMany({ where: { matchId } }).catch(() => {});
+        for (const s of (match.sets as any[])) {
+          await tx.matchSet.update({ where: { id: s.id }, data: { homePoints: 0, awayPoints: 0, winnerSide: null, status: 'READY', pendingEnd: false, startedAt: null, endedAt: null } as any });
+        }
+        await tx.teamMatchStatistics.createMany({ data: [{ matchId, side: 'HOME' as any }, { matchId, side: 'AWAY' as any }], skipDuplicates: true }).catch(() => {});
+        await tx.match.update({
+          where: { id: matchId },
+          data: {
+            status: 'READY' as any,
+            currentSetNumber: 1,
+            servingSide: 'HOME' as any,
+            setsWonHome: 0,
+            setsWonAway: 0,
+            setsWonOverride: null,
+            winnerSide: null,
+            endedAt: null,
+            nextSetAutoStartAt: null,
+            nextSetAutoStartSetNumber: null,
+            nextSetAutoStartHeld: false,
+          } as any,
+        });
+        const ev = await this.createEvent(tx, matchId, { type: 'NOTE', payload: { kind: 'revert_all_set_results', reason: opts?.reason || null, before } });
+        await this.writeAudit(tx, { matchId, eventId: ev?.id, actorUserId: opts?.actorUserId, action: 'REVERSE' as any, entityType: 'Match', entityId: matchId, before, after: { setsWonHome: 0, setsWonAway: 0, status: 'READY' }, metadata: { reason: opts?.reason || null, kind: 'revert_all_set_results' } });
+        await this.bumpRevision(tx, matchId);
+      });
+      if (competitionId) { invalidateStandingsCache(competitionId); invalidatePlayerLeaderboardCache(competitionId); }
+      await onMatchEventCommitted(matchId, 'NOTE');
+      return this.emitAndGet(matchId);
+    });
+  }
+
+  static async getMatchAudit(matchId: string): Promise<any[]> {
+    const rows: any[] = await (prisma as any).auditLog.findMany({
+      where: { matchId },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: { actorUser: { select: { id: true, displayName: true, username: true, role: true } } },
+    }).catch(() => [] as any[]);
+    return (rows || []).map((r: any) => ({
+      id: r.id,
+      action: r.action,
+      entityType: r.entityType,
+      entityId: r.entityId,
+      eventId: r.eventId,
+      before: r.before,
+      after: r.after,
+      metadata: r.metadata,
+      createdAt: r.createdAt,
+      actor: r.actorUser ? { id: r.actorUser.id, name: r.actorUser.displayName, username: r.actorUser.username, role: r.actorUser.role } : null,
+    }));
   }
 
   static async startSet(matchId: string, input: StartSetInput = {}): Promise<MatchState> {
@@ -2068,7 +2307,7 @@ export class MatchService {
   }
 
   // ---------- state building (Stage 1 contract) ----------
-  private static computeFlags(match: any, sets: any[]): MatchFlags {
+  private static computeFlags(match: any, sets: any[], effective?: { home: number; away: number }): MatchFlags {
     const cur = sets.find(s => s.setNumber === match.currentSetNumber) || sets[0];
     const playAllSets = !!(match as any).playAllSets;
     const setsToPlay = Number((match as any).setsToPlay || match.bestOfSets || 5);
@@ -2082,8 +2321,8 @@ export class MatchService {
     const pointForB = isSetPointFor(a, h);
     const setPoint: TeamId | null = pointForA ? 'A' : pointForB ? 'B' : null;
 
-    const setsA = Number(match.setsWonHome || 0);
-    const setsB = Number(match.setsWonAway || 0);
+    const setsA = Number(effective?.home ?? match.setsWonHome ?? 0);
+    const setsB = Number(effective?.away ?? match.setsWonAway ?? 0);
     const isLastSet = Number(match.currentSetNumber) === limit;
 
     const totalPoints = (extraH = 0, extraA = 0, setWinner?: 'HOME'|'AWAY'|null) => {
@@ -2440,7 +2679,7 @@ export class MatchService {
         playAllSets: true, setsToPlay: true, setPointsConfig: true, tiebreakByTotalPoints: true,
         setTransitionMode: true, breakDurationSeconds: true, autoStartNextSet: true, setEndUndoWindowSeconds: true,
         nextSetAutoStartAt: true, nextSetAutoStartSetNumber: true, nextSetAutoStartHeld: true,
-        servingSide: true, setsWonHome: true, setsWonAway: true, revision: true,
+        servingSide: true, setsWonHome: true, setsWonAway: true, setsWonOverride: true, revision: true,
         tournamentName: true, division: true, divisionId: true, court: true, venueType: true,
         competitionId: true, tournamentId: true, matchNumber: true, scheduledAt: true,
         startedAt: true, endedAt: true, homeTeamName: true, awayTeamName: true,
@@ -2481,6 +2720,7 @@ export class MatchService {
     }), 'getMatchState');
     if (!m) throw new AppError('Match not found', 404);
     const curSet = m.sets.find((s: any) => s.setNumber === m.currentSetNumber) || m.sets[0];
+    const setsWon = this.setsWonInfo(m, m.sets);
     const replayEvents = await withDbRetry(() => prisma.matchEvent.findMany({
       where: { matchId, type: { in: ['ROTATION_ADVANCED', 'SUBSTITUTION_RECORDED', 'LIBERO_REPLACEMENT', 'UNDO', 'REVERSAL'] as any } },
       orderBy: { sequenceNumber: 'asc' },
@@ -2600,7 +2840,7 @@ export class MatchService {
         managerName: team?.managerName || null,
         teamPhotoUrl: resolveStoredUrl(team?.teamPhotoKey) || null,
         score: teamKey === 'A' ? (curSet?.homePoints || 0) : (curSet?.awayPoints || 0),
-        sets: teamKey === 'A' ? (m.setsWonHome || 0) : (m.setsWonAway || 0),
+        sets: teamKey === 'A' ? setsWon.home : setsWon.away,
         timeouts: Math.max(0, (m.timeoutsPerSet || 2) - (stats?.timeoutsUsed || 0)),
         timeoutsUsed: stats?.timeoutsUsed || 0,
         timeoutsPerSet: m.timeoutsPerSet || 2,
@@ -2658,6 +2898,8 @@ export class MatchService {
       max_sets: m.bestOfSets,
       set_scores: { A: setScoresA, B: setScoresB },
       setHistory,
+      setsWonOverride: setsWon.overridden ? setsWon.override : null,
+      setsWonComputed: { home: setsWon.computedHome, away: setsWon.computedAway },
       server: teamFromSide(m.servingSide || curSet?.servingSide || 'HOME'),
       tournament: m.tournament?.name || m.competition?.name || m.tournamentName || '',
       competitionName: m.competition?.name || m.tournament?.name || m.tournamentName || null,
@@ -2682,7 +2924,7 @@ export class MatchService {
       ended_at: m.endedAt ? m.endedAt.toISOString() : null,
       server_time: new Date().toISOString(),
       events,
-      flags: this.computeFlags(m, m.sets),
+      flags: this.computeFlags(m, m.sets, setsWon),
       alerts,
       autoStart: {
         nextSetNumber: (m as any).nextSetAutoStartSetNumber ?? null,
@@ -2793,6 +3035,7 @@ export class MatchService {
           servingSide: 'HOME' as any,
           setsWonHome: 0,
           setsWonAway: 0,
+          setsWonOverride: null,
           startedAt: null,
           endedAt: null,
           winnerSide: null,

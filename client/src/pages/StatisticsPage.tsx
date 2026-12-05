@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { usePollingFallback } from '../hooks/useSocketHealthy.js';
 import { useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
   BarChart, Bar,
@@ -377,7 +376,7 @@ export const StatisticsPage: React.FC = () => {
       )}
 
       {selected && analytics && (
-        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="space-y-6">
+        <div className="space-y-6">
           {/* Set-by-set table */}
           <Card>
             <CardHeader><CardTitle>Set-by-set scoreline</CardTitle><BarChart3 className="w-4 h-4 text-info" /></CardHeader>
@@ -523,7 +522,7 @@ export const StatisticsPage: React.FC = () => {
             </div>
             <p className="text-xs text-fg-subtle mt-3">Statistics are derived from recorded events and recalculated from the event stream (correction/reversal aware). Rates with unavailable denominators are shown as —.</p>
           </Card>
-        </motion.div>
+        </div>
       )}
     </div>
   );

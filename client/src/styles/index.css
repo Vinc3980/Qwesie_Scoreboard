@@ -292,6 +292,16 @@
   }
 }
 
+/*
+ * Scorebug anchoring uses the standalone translate/scale properties so
+ * framer-motion can own `transform` for enter/exit without clobbering the
+ * theme scale or anchor centering.
+ */
+.scorebug-anchor {
+  translate: var(--sb-translate-x, 0px) var(--sb-translate-y, 0px);
+  scale: var(--sb-scale, 1);
+}
+
 /* Custom scrollbars (flat, no glow) */
 ::-webkit-scrollbar {
   width: 8px;
@@ -332,5 +342,24 @@
 @layer utilities {
   .focus-ring {
     @apply focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+  }
+}
+
+/* Route content enter animation (fail-open).
+   The default style is opacity 1, so if the animation never runs (reduced
+   motion, animations disabled, hidden tab) the content is still visible.
+   There is deliberately no exit animation. */
+@keyframes qwesie-page-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.page-enter {
+  animation: qwesie-page-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter {
+    animation: none;
   }
 }

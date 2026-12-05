@@ -1,6 +1,6 @@
 import { prisma } from '../config/database.js';
 import { broadcastActiveGraphicState, broadcastOutputPreviewState, broadcastOutputSceneState } from '../sockets/socketManager.js';
-import { OutputSceneState, legacyScorebugSettingsFromTheme, scorebugThemeConfigFromLegacy, getBuiltinScorebugTheme, resolveBrandKit, sanitizeBrandKit } from '@qwesie/shared';
+import { OutputSceneState, legacyScorebugSettingsFromTheme, scorebugThemeConfigFromLegacy, sanitizeScorebugThemeConfig, getBuiltinScorebugTheme, resolveBrandKit, sanitizeBrandKit } from '@qwesie/shared';
 import { logger } from '../utils/logger.js';
 import { getResolvedScorebugThemeForMatch } from './scorebugTheme.service.js';
 import { getCompetitionStandings } from './standings.service.js';
@@ -179,10 +179,27 @@ export function toState(row: any, revision = 0, resolvedTheme?: any, resolvedBra
     tournamentLabel: sb.tournamentLabel ?? null,
   };
 
-  const baseTheme = resolvedTheme || { ...getBuiltinScorebugTheme('Classic'), source: 'builtin' };
+  const baseTheme = resolvedTheme || { ...getBuiltinScorebugTheme('Brand + Team Stripe'), source: 'builtin' };
   const themeConfig = baseTheme?.config
     ? (baseTheme.source === 'builtin' && !payload.scorebugThemeExplicit
-        ? scorebugThemeConfigFromLegacy(legacySettings)
+        ? sanitizeScorebugThemeConfig({
+            ...baseTheme.config,
+            // Keep the operator's legacy layout/visibility choices, but use the
+            // new brand-surface + team-stripe default look.
+            layout: {
+              ...(baseTheme.config as any).layout,
+              variant: legacySettings.variant,
+              anchor: legacySettings.position,
+              scale: legacySettings.scale,
+            },
+            content: {
+              ...(baseTheme.config as any).content,
+              showSetHistory: legacySettings.showSetHistory,
+              showLogos: legacySettings.showLogos,
+              showTournament: legacySettings.showTournament,
+              tournamentLabel: legacySettings.tournamentLabel,
+            },
+          })
         : baseTheme.config)
     : scorebugThemeConfigFromLegacy(legacySettings);
 

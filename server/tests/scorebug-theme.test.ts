@@ -74,7 +74,7 @@ describe('scorebug theme service', () => {
     });
     prismaMock.scorebugTheme.findFirst.mockResolvedValueOnce(null);
     const resolved4 = await svc.getResolvedScorebugThemeForMatch('m4');
-    expect(resolved4.id).toBe('builtin-classic');
+    expect(resolved4.id).toBe('builtin-brand-team-stripe');
     expect(resolved4.source).toBe('builtin');
   });
 
@@ -85,7 +85,7 @@ describe('scorebug theme service', () => {
     prismaMock.scorebugTheme.findUnique.mockResolvedValueOnce(null);
     prismaMock.scorebugTheme.findFirst.mockResolvedValueOnce(null);
     const resolved = await svc.getResolvedScorebugThemeForMatch('m1');
-    expect(resolved.id).toBe('builtin-classic');
+    expect(resolved.id).toBe('builtin-brand-team-stripe');
   });
 
   it('validates theme config schema', () => {

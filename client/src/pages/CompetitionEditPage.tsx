@@ -14,6 +14,7 @@ import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
 import { Input, Label, Select } from '../components/ui/Input.js';
 import { ImageUpload, type ImageValue } from '../components/ui/ImageUpload.js';
+import { CompetitionBrandingEditor } from '../components/competitions/CompetitionBrandingEditor.js';
 import { useNotification } from '../contexts/NotificationContext.js';
 import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
 
@@ -295,9 +296,9 @@ export const CompetitionEditPage: React.FC = () => {
         <div><Label>Competition logo</Label><ImageUpload value={form.logo} scope="team-logo" aspect={1} previewShape="square" onChange={(logo) => update({ logo })} /></div>
       </Section>
 
-      <Section title="Branding" defaultOpen={false}>
-        <div className="text-sm text-fg-muted">Brand kit JSON (advanced). Use Competitions list for full branding controls if needed.</div>
-        <textarea className="w-full min-h-[140px] rounded-xl border border-border bg-surface-sunken px-3 py-2 text-xs font-mono text-fg" value={form.brandKit ? JSON.stringify(form.brandKit, null, 2) : ''} onChange={e => { try { update({ brandKit: e.target.value.trim() ? JSON.parse(e.target.value) : null }); } catch { /* keep typing */ } }} placeholder='{"primary":"#112233","teamColorProminence":"thin"}' />
+      <Section title="Branding" defaultOpen>
+        <div className="text-sm text-fg-muted">Brand colours dominate the scorebug blocks; team colours appear only in separator stripes. These defaults also feed the lineup and leaderboard graphics.</div>
+        <CompetitionBrandingEditor value={form.brandKit} onChange={(brandKit) => update({ brandKit })} competitionId={id} />
       </Section>
 
       <Section title="Divisions">

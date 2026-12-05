@@ -216,7 +216,7 @@ export async function getResolvedScorebugThemeForMatch(matchId: string) {
   const globalDefault = await prisma.scorebugTheme.findFirst({ where: { isDefault: true, competitionId: null } as any, orderBy: { updatedAt: 'desc' } });
   if (globalDefault) return { ...rowToTheme(globalDefault as any), source: 'global' };
 
-  return { ...getBuiltinScorebugTheme('Classic'), source: 'builtin' };
+  return { ...getBuiltinScorebugTheme('Brand + Team Stripe'), source: 'builtin' };
 }
 
 async function emitOutputSceneForMatch(matchId: string) {

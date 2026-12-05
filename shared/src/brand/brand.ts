@@ -3,6 +3,22 @@ import { z } from 'zod';
 export const TEAM_COLOR_PROMINENCE_VALUES = ['none', 'thin', 'chip', 'medium', 'full'] as const;
 export type TeamColorProminence = typeof TEAM_COLOR_PROMINENCE_VALUES[number];
 
+/**
+ * How team colours are applied to the scorebug.
+ * - `full`            legacy: the whole team block is filled with the team colour.
+ * - `separatorStripe` competition brand surface + a slanted team-colour stripe at the name/score cut.
+ * - `leftBar`         brand surface + a team-colour bar on the outer edge.
+ * - `both`            brand surface + outer bar + separator stripe.
+ * - `logoRing`        brand surface + a team-colour ring around the logo.
+ * - `underline`       brand surface + a team-colour underline beneath the name.
+ * - `none`            brand surface only.
+ */
+export const TEAM_COLOR_PLACEMENT_VALUES = ['full', 'separatorStripe', 'leftBar', 'both', 'logoRing', 'underline', 'none'] as const;
+export type TeamColorPlacement = typeof TEAM_COLOR_PLACEMENT_VALUES[number];
+
+export const STRIPE_POSITION_VALUES = ['inner', 'outer', 'both'] as const;
+export type StripePosition = typeof STRIPE_POSITION_VALUES[number];
+
 export const BRAND_FONT_VALUES = ['Inter', 'Barlow Condensed', 'Oswald', 'Roboto Condensed', 'Montserrat', 'Poppins', 'Bebas Neue', 'system-ui'] as const;
 export type BrandFont = typeof BRAND_FONT_VALUES[number];
 
@@ -23,6 +39,9 @@ export const brandKitSchema = z.object({
   logoDarkUrl: z.string().max(1000).optional().nullable(),
   fontFamily: z.enum(BRAND_FONT_VALUES).optional().nullable(),
   teamColorProminence: z.enum(TEAM_COLOR_PROMINENCE_VALUES).default('full'),
+  teamColorPlacement: z.enum(TEAM_COLOR_PLACEMENT_VALUES).optional(),
+  stripeWidth: z.number().int().min(6).max(24).optional(),
+  stripePosition: z.enum(STRIPE_POSITION_VALUES).optional(),
 });
 
 export type BrandKit = z.infer<typeof brandKitSchema>;
@@ -40,6 +59,9 @@ export type ResolvedBrand = {
   logoDarkUrl: string | null;
   fontFamily: string;
   teamColorProminence: TeamColorProminence;
+  teamColorPlacement: TeamColorPlacement;
+  stripeWidth: number;
+  stripePosition: StripePosition;
   source: 'match' | 'theme' | 'competition' | 'global' | 'default';
 };
 
@@ -56,6 +78,9 @@ export const DEFAULT_BRAND: ResolvedBrand = {
   logoDarkUrl: null,
   fontFamily: 'Inter',
   teamColorProminence: 'full',
+  teamColorPlacement: 'full',
+  stripeWidth: 12,
+  stripePosition: 'inner',
   source: 'default',
 };
 
@@ -80,6 +105,12 @@ export function sanitizeBrandKit(input: unknown): BrandKit | null {
         if (typeof val !== 'string' || !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(val)) delete obj[k];
       }
       if (k === 'teamColorProminence' && !TEAM_COLOR_PROMINENCE_VALUES.includes(val)) obj.teamColorProminence = 'full';
+      if (k === 'teamColorPlacement' && !TEAM_COLOR_PLACEMENT_VALUES.includes(val)) delete obj[k];
+      if (k === 'stripePosition' && !STRIPE_POSITION_VALUES.includes(val)) delete obj[k];
+      if (k === 'stripeWidth') {
+        const n = Number(val);
+        if (!Number.isFinite(n)) delete obj[k]; else obj.stripeWidth = Math.max(6, Math.min(24, Math.round(n)));
+      }
       if (k === 'fontFamily' && !BRAND_FONT_VALUES.includes(val)) delete obj[k];
     }
     const p2 = brandKitSchema.safeParse(obj);
@@ -121,6 +152,9 @@ export function resolveBrandKit(args: {
     if (b.logoDarkKey && !b.logoDarkUrl) out.logoDarkUrl = null;
     if (b.fontFamily) out.fontFamily = b.fontFamily;
     if (b.teamColorProminence) out.teamColorProminence = b.teamColorProminence;
+    if (b.teamColorPlacement) out.teamColorPlacement = b.teamColorPlacement;
+    if (typeof b.stripeWidth === 'number') out.stripeWidth = b.stripeWidth;
+    if (b.stripePosition) out.stripePosition = b.stripePosition;
   }
   if (!any) return { ...LEGACY_COMPETITION_BRAND };
   return out;
@@ -136,6 +170,9 @@ export function brandCssVars(brand: ResolvedBrand): Record<string, string> {
     '--brand-text': brand.text,
     '--brand-muted': brand.muted,
     '--brand-font': brand.fontFamily,
+    '--brand-team-placement': brand.teamColorPlacement,
+    '--brand-stripe-width': `${brand.stripeWidth}px`,
+    '--brand-stripe-position': brand.stripePosition,
   };
 }
 

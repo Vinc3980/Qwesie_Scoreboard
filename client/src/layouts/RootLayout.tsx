@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import {
   LayoutDashboard, CalendarDays, RadioTower, Users, UserSquare2, Trophy, BarChart3,
   Archive, FileText, Settings, ChevronRight, Shield, Tv, Moon, Sun, ExternalLink, HelpCircle, Command, Palette, ListOrdered, CalendarRange
@@ -12,6 +11,8 @@ import { useCurrentMatch } from '../contexts/CurrentMatchContext.js';
 import { getStoredTheme, subscribeTheme, toggleTheme, type ThemeMode } from '../utils/theme.js';
 import OutputsPanel from '../components/outputs/OutputsPanel.js';
 import { systemApi } from '../services/api.js';
+import { reportClientError } from '../utils/clientErrors.js';
+import { prefetchHeavyRoutes, prefetchRoute } from '../utils/prefetchRoutes.js';
 
 type NavItem = { to: string; label: string; icon: any; section: string };
 type NavGroup = { id: string; label: string; items: NavItem[] };
@@ -60,6 +61,25 @@ const Tally: React.FC<{ label: string; state: 'on-air' | 'ready' | 'off' | 'erro
   );
 };
 
+/**
+ * Content-only skeleton. It renders INSIDE the shell (the header and sidebar
+ * stay mounted), unlike the full-page RouteFallback used before the layout
+ * itself has loaded.
+ */
+const PageSkeleton: React.FC = () => (
+  <div className="space-y-4 animate-pulse" data-testid="page-skeleton" aria-busy="true" aria-label="Loading page">
+    <div className="h-8 w-56 max-w-full bg-surface-raised rounded-[10px] border border-border" />
+    <div className="h-4 w-96 max-w-full bg-surface rounded border border-border" />
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+      <div className="h-28 bg-surface rounded-[14px] border border-border" />
+      <div className="h-28 bg-surface rounded-[14px] border border-border" />
+      <div className="h-28 bg-surface rounded-[14px] border border-border" />
+    </div>
+    <div className="h-64 bg-surface rounded-[14px] border border-border" />
+  </div>
+);
+
+
 function buildBreadcrumbs(pathname: string) {
   const crumbs: Array<{ label: string; to?: string }> = [];
   if (pathname === '/' || pathname.startsWith('/overview')) {
@@ -106,6 +126,9 @@ export const RootLayout: React.FC = () => {
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [clients, setClients] = useState<{ scorebug: number; graphics: number }>({ scorebug: 0, graphics: 0 });
+  const [remountNonce, setRemountNonce] = useState(0);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const watchdogAttempts = useRef<Record<string, number>>({});
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout, canAccess } = useAuth();
@@ -154,6 +177,87 @@ export const RootLayout: React.FC = () => {
     window.addEventListener('qwesie:open-outputs', onOpenOutputs as any);
     return () => window.removeEventListener('qwesie:open-outputs', onOpenOutputs as any);
   }, []);
+
+  // Warm the heavy route chunks when the browser is idle so the first click
+  // does not have to wait for a cold download.
+  useEffect(() => {
+    let cancelled = false;
+    const run = () => { if (!cancelled) prefetchHeavyRoutes(); };
+    const idleWindow = window as any;
+    if (typeof idleWindow.requestIdleCallback === 'function') {
+      const id = idleWindow.requestIdleCallback(run, { timeout: 4000 });
+      return () => {
+        cancelled = true;
+        if (typeof idleWindow.cancelIdleCallback === 'function') idleWindow.cancelIdleCallback(id);
+      };
+    }
+    const timer = window.setTimeout(run, 2500);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, []);
+
+  /**
+   * Safety net for a blank content area.
+   *
+   * The route content is keyed by pathname and uses a fail-open CSS animation,
+   * so in normal operation it is visible immediately. If a page still renders
+   * nothing (zero-height subtree) or is stuck at opacity 0 after 1.5s, report
+   * it and remount the route. A running enter animation is never treated as
+   * blank, and a second check 400ms later filters out a slow animation frame.
+   * Capped at two attempts per path to avoid a loop.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    let retryTimer: number | undefined;
+
+    const inspect = () => {
+      const el = contentRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const opacity = Number(window.getComputedStyle(el).opacity);
+      const animations = typeof el.getAnimations === 'function' ? el.getAnimations() : [];
+      const animationRunning = animations.some((a) => a.playState === 'running' || a.pending);
+      const hasVisibleChild = Array.from(el.children).some((child) => {
+        const r = (child as HTMLElement).getBoundingClientRect();
+        return r.height > 0 && r.width > 0;
+      });
+      return {
+        blank: (!hasVisibleChild || rect.height === 0 || opacity === 0) && !animationRunning,
+        opacity,
+        height: rect.height,
+        childCount: el.children.length,
+      };
+    };
+
+    const evaluate = (attempt: number) => {
+      if (cancelled) return;
+      const state = inspect();
+      if (!state || !state.blank) return;
+      if (attempt === 0) {
+        retryTimer = window.setTimeout(() => evaluate(1), 400);
+        return;
+      }
+
+      const path = location.pathname;
+      const count = (watchdogAttempts.current[path] || 0) + 1;
+      watchdogAttempts.current[path] = count;
+      reportClientError(new Error('Blank console content area detected'), {
+        source: 'route-watchdog',
+        route: path,
+        attempt: count,
+        opacity: state.opacity,
+        height: state.height,
+        childCount: state.childCount,
+      });
+      if (count <= 2) setRemountNonce((n) => n + 1);
+    };
+
+    const timer = window.setTimeout(() => evaluate(0), 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
+  }, [location.pathname, remountNonce]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -207,6 +311,8 @@ export const RootLayout: React.FC = () => {
                     <NavLink
                       key={item.to}
                       to={item.to}
+                      onMouseEnter={() => prefetchRoute(item.to)}
+                      onFocus={() => prefetchRoute(item.to)}
                       className={cn(
                         'group flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-semibold transition-colors border focus:outline-none focus-visible:ring-2 focus-visible:ring-focus',
                         active
@@ -318,7 +424,7 @@ export const RootLayout: React.FC = () => {
                     const Icon = item.icon;
                     const active = location.pathname === item.to || (item.to !== '/overview' && location.pathname.startsWith(item.to));
                     return (
-                      <NavLink key={item.to} to={item.to} className={cn('flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-semibold whitespace-nowrap border font-display tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', active ? 'bg-accent-subtle text-fg border-accent/40' : 'text-fg-muted border-transparent hover:bg-surface-alt hover:text-fg')}>
+                      <NavLink key={item.to} to={item.to} onMouseEnter={() => prefetchRoute(item.to)} onFocus={() => prefetchRoute(item.to)} className={cn('flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-semibold whitespace-nowrap border font-display tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', active ? 'bg-accent-subtle text-fg border-accent/40' : 'text-fg-muted border-transparent hover:bg-surface-alt hover:text-fg')}>
                         <Icon className="w-3.5 h-3.5" /> {item.label}
                       </NavLink>
                     );
@@ -329,23 +435,25 @@ export const RootLayout: React.FC = () => {
           </div>
         </header>
 
-        <MotionConfig reducedMotion="user">
-          <main className="flex-1 min-w-0 px-4 md:px-6 lg:px-8 py-5 bg-background overflow-x-hidden">
-            <div className="mx-auto w-full max-w-[1500px] min-w-0">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={location.pathname}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  <Outlet />
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          </main>
-        </MotionConfig>
+        <main className="flex-1 min-w-0 px-4 md:px-6 lg:px-8 py-5 bg-background overflow-x-hidden">
+          <div className="mx-auto w-full max-w-[1500px] min-w-0">
+            {/*
+              The Suspense boundary lives INSIDE the shell so a suspending lazy
+              page only replaces the content area. The header and sidebar stay
+              mounted and interactive while the chunk loads.
+            */}
+            <Suspense fallback={<PageSkeleton />}>
+              <div
+                key={`${location.pathname}:${remountNonce}`}
+                ref={contentRef}
+                data-route-content
+                className="page-enter"
+              >
+                <Outlet />
+              </div>
+            </Suspense>
+          </div>
+        </main>
       </div>
 
       <OutputsPanel open={outputsOpen} onClose={() => setOutputsOpen(false)} matchId={currentMatchId || undefined} court={currentMatch?.court || undefined} />

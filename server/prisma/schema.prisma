@@ -402,6 +402,8 @@ model Match {
   currentSetNumber Int        @default(1) @map("current_set_number")
   setsWonHome     Int         @default(0) @map("sets_won_home")
   setsWonAway     Int         @default(0) @map("sets_won_away")
+  /// Manual sets-won override: { home, away, reason, actorUserId, at }. Null means derived from completed sets.
+  setsWonOverride Json?       @map("sets_won_override")
   servingSide     TeamSide?   @map("serving_side")
   winnerSide      TeamSide?   @map("winner_side")
   revision        Int         @default(0)
