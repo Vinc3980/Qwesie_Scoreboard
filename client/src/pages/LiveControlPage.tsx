@@ -1637,6 +1637,7 @@ export const LiveControlPage: React.FC = () => {
                     const order = cueLayout.order || [];
                     let defs = CUE_BOARD.slice().sort((a,b)=>{ const ai=order.indexOf(a.id); const bi=order.indexOf(b.id); return (ai===-1?999:ai)-(bi===-1?999:bi); });
                     defs = defs.filter(d => cueGroup === 'Recents' ? cueRecents.includes(d.id) : cueGroup === 'Favorites' ? cueFavorites.includes(d.id) : d.group === cueGroup);
+                    if (!q && cueGroup !== 'Recents' && cueGroup !== 'Favorites') defs = defs.filter((d: any) => !d.defaultHidden);
                     if (q) defs = CUE_BOARD.filter(d => `${d.label} ${d.group} ${d.keywords||''}`.toLowerCase().includes(q));
                     return defs.map((b) => {
                       const st = cueLayout.settings?.[b.id] || {};
