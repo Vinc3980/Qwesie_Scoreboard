@@ -3,4 +3,5 @@ import { UploadsController, uploadMiddleware } from '../controllers/uploads.cont
 import { requireRoles } from '../middleware/auth.js';
 
 export const uploadsRouter = Router();
+uploadsRouter.get('/health', requireRoles(['ADMIN']), UploadsController.health);
 uploadsRouter.post('/', requireRoles(['ADMIN','SCORER']), uploadMiddleware, UploadsController.upload);

@@ -35,6 +35,37 @@ function parseScope(req: Request): ImageScope {
 }
 
 export class UploadsController {
+  static async health(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const storage = getStorage();
+      const key = `_health/${Date.now()}-ok.txt`;
+      const body = Buffer.from('ok');
+      await storage.put(key, body, 'text/plain');
+      const url = storage.publicUrl(key);
+      let publicFetch: any = { url, ok: null, status: null, contentType: null, cors: null, error: null };
+      try {
+        const r = await fetch(url, { method: 'GET' });
+        publicFetch.status = r.status;
+        publicFetch.ok = r.ok;
+        publicFetch.contentType = r.headers.get('content-type');
+        publicFetch.cors = r.headers.get('access-control-allow-origin');
+      } catch (e: any) {
+        publicFetch.error = e?.message || String(e);
+      }
+      return res.json({
+        success: true,
+        data: {
+          storage: (storage as any).kind || 'unknown',
+          publicBaseUrl: (process.env.STORAGE_PUBLIC_BASE_URL || '').trim() || null,
+          writeOk: true,
+          publicFetch,
+          hint: publicFetch.ok ? null : 'Public URL not readable. If using S3-compatible storage, make bucket/objects public-read or serve via app proxy and set STORAGE_PUBLIC_BASE_URL accordingly.',
+        },
+        timestamp: new Date().toISOString(),
+      });
+    } catch (e) { return next(e); }
+  }
+
   static async upload(req: Request, res: Response, next: NextFunction) {
     try {
       const file = (req as any).file as Express.Multer.File | undefined;
