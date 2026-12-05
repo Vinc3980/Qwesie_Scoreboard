@@ -46,6 +46,7 @@ export type OutputDefaults = {
 };
 
 export type BrandingDefaults = {
+  name: string;
   logoUrl: string;
   primaryColor: string;
   secondaryColor: string;
@@ -80,9 +81,10 @@ export const defaultSettings: AppDefaults = {
     scorebugScale: 1,
   },
   branding: {
+    name: '',
     logoUrl: '',
-    primaryColor: '',
-    secondaryColor: '',
+    primaryColor: '#1e3a5f',
+    secondaryColor: '#0ea5e9',
   },
 };
 
@@ -193,6 +195,7 @@ export const SettingsPage: React.FC = () => {
             ...prev,
             branding: {
               ...prev.branding,
+              name: b.name || b.brandName || prev.branding.name || '',
               logoUrl: b.logoUrl || b.logo?.url || prev.branding.logoUrl || '',
               primaryColor: b.primaryColor || b.colors?.primary || prev.branding.primaryColor,
               secondaryColor: b.secondaryColor || b.colors?.secondary || prev.branding.secondaryColor,
@@ -210,6 +213,8 @@ export const SettingsPage: React.FC = () => {
         const existing: any = await (systemApi as any).getGlobalBrand?.().catch(() => ({}));
         await (systemApi as any).setGlobalBrand({
           ...(existing && typeof existing === 'object' ? existing : {}),
+          name: settings.branding.name || null,
+          brandName: settings.branding.name || null,
           logoUrl: settings.branding.logoUrl || null,
           primaryColor: settings.branding.primaryColor || null,
           secondaryColor: settings.branding.secondaryColor || null,
@@ -290,6 +295,45 @@ export const SettingsPage: React.FC = () => {
           </div>
         </Card>
 
+
+        <Card>
+          <CardHeader><CardTitle>Brand identity</CardTitle><ImageIcon className="w-4 h-4 text-fg-muted" /></CardHeader>
+          <div className="space-y-3">
+            <div>
+              <Label>System / brand name</Label>
+              <Input value={settings.branding.name} onChange={(e)=>update('branding', { name: e.target.value })} placeholder="e.g. Qwesie Scoreboard" />
+              <p className="text-xs text-fg-subtle mt-1">Used as the default brand name on outputs and broadcasts.</p>
+            </div>
+            <div>
+              <Label>Logo</Label>
+              <ImageUpload
+                label="Brand logo"
+                scope="brand-logo"
+                aspect={1}
+                previewShape="square"
+                value={settings.branding.logoUrl ? { url: settings.branding.logoUrl } : null}
+                onChange={(v)=>update('branding', { logoUrl: v?.url || '' })}
+                helpText="Upload PNG/JPG/WebP. Saved to server branding settings."
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label>Primary color</Label>
+                <div className="flex items-center gap-2">
+                  <input type="color" value={settings.branding.primaryColor || '#1e3a5f'} onChange={(e)=>update('branding', { primaryColor: e.target.value })} className="h-10 w-12 rounded border border-border bg-transparent p-1" />
+                  <Input value={settings.branding.primaryColor || ''} onChange={(e)=>update('branding', { primaryColor: e.target.value })} placeholder="#1e3a5f" />
+                </div>
+              </div>
+              <div>
+                <Label>Secondary color</Label>
+                <div className="flex items-center gap-2">
+                  <input type="color" value={settings.branding.secondaryColor || '#0ea5e9'} onChange={(e)=>update('branding', { secondaryColor: e.target.value })} className="h-10 w-12 rounded border border-border bg-transparent p-1" />
+                  <Input value={settings.branding.secondaryColor || ''} onChange={(e)=>update('branding', { secondaryColor: e.target.value })} placeholder="#0ea5e9" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </Card>
 
         <Card>
           <CardHeader><CardTitle>Match defaults</CardTitle><Sliders className="w-4 h-4 text-fg-muted" /></CardHeader>

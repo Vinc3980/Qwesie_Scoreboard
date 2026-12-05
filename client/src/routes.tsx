@@ -32,6 +32,7 @@ const TeamSheetPage = lazyWithRetry(() => import('./pages/TeamSheetPage.js').the
 const LiveControlPage = lazyWithRetry(() => import('./pages/LiveControlPage.js').then(m => ({ default: m.LiveControlPage })), 'LiveControlPage');
 const LiveControlClassicPage = lazyWithRetry(() => import('./pages/LiveControlClassicPage.js').then(m => ({ default: m.LiveControlClassicPage })), 'LiveControlClassicPage');
 const ScorebugDesignerPage = lazyWithRetry(() => import('./pages/ScorebugDesignerPage.js').then(m => ({ default: m.ScorebugDesignerPage })), 'ScorebugDesignerPage');
+const TemplateDesignerPage = lazyWithRetry(() => import('./pages/TemplateDesignerPage.js'), 'TemplateDesignerPage');
 const TeamsPage = lazyWithRetry(() => import('./pages/TeamsPage.js').then(m => ({ default: m.TeamsPage })), 'TeamsPage');
 const TeamEditPage = lazyWithRetry(() => import('./pages/TeamEditPage.js').then(m => ({ default: m.TeamEditPage })), 'TeamEditPage');
 const PlayersPage = lazyWithRetry(() => import('./pages/PlayersPage.js').then(m => ({ default: m.PlayersPage })), 'PlayersPage');
@@ -220,6 +221,7 @@ export const appRoutes: RouteObject[] = [
               { path: 'live-classic', element: <LiveControlClassicPage /> },
               { path: 'live-classic/:id', element: <LiveControlClassicPage /> },
               { path: 'design/scorebug', element: <ScorebugDesignerPage /> },
+              { path: 'design/templates', element: <TemplateDesignerPage /> },
               { path: 'teams', element: <TeamsPage /> },
               { path: 'teams/new', element: <TeamEditPage /> },
               { path: 'teams/:id/edit', element: <TeamEditPage /> },

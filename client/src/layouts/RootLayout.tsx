@@ -33,6 +33,7 @@ const navGroups: NavGroup[] = [
   { id: 'golive', label: 'Go Live', items: [
     { to: '/live', label: 'Live Control', icon: RadioTower, section: 'live' },
     { to: '/design/scorebug', label: 'Scorebug Designer', icon: Palette, section: 'design' },
+    { to: '/design/templates', label: 'Template Designer', icon: Palette, section: 'design' },
     { to: '/design/leaderboard', label: 'Leaderboard Designer', icon: Palette, section: 'design' },
   ]},
   { id: 'review', label: 'Review', items: [
@@ -106,6 +107,7 @@ function buildBreadcrumbs(pathname: string) {
     return crumbs;
   }
   if (pathname.startsWith('/design/scorebug')) { crumbs.push({ label: 'Go Live' }, { label: 'Scorebug Designer' }); return crumbs; }
+  if (pathname.startsWith('/design/templates')) { crumbs.push({ label: 'Go Live' }, { label: 'Template Designer' }); return crumbs; }
   if (pathname.startsWith('/design/leaderboard')) { crumbs.push({ label: 'Go Live' }, { label: 'Leaderboard Designer' }); return crumbs; }
   if (pathname.startsWith('/broadcast')) { crumbs.push({ label: 'Go Live' }, { label: 'Graphics' }); return crumbs; }
   if (pathname.startsWith('/statistics')) { crumbs.push({ label: 'Review' }, { label: 'Statistics' }); return crumbs; }
