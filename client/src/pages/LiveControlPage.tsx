@@ -561,8 +561,19 @@ export const LiveControlPage: React.FC = () => {
     const liberoServeAlert = ((match as any)?.alerts || []).find((a: any) => a?.type === 'LIBERO_SERVE' && a?.team === (match?.server));
     if (liberoServeAlert && !match?.rules?.liberoMayServe) { notify.error('Libero is in serving position (P1) and cannot serve. Swap back first.'); return; }
     if (!sameTap(`pt-${team}`)) return;
-    const clientEventId = uuid(); setSelectedPlayer(null); startAttributionWindow(clientEventId, team, 'POINT'); void send(makeOp({ kind: 'point', key: `pt-${team}`, team, clientEventId }));
+    const clientEventId = uuid();
+    const playerId = selectedPlayer?.side === team ? selectedPlayer.playerId : undefined;
+    setSelectedPlayer(null);
+    void send(makeOp({ kind: 'point', key: `pt-${team}`, team, clientEventId }));
+    if (playerId) {
+      // Player was already selected: avoid duplicate attribution prompt.
+      clearSelectionLater(12000);
+      void pushAttributionOnAir(team, playerId, 'POINT');
+    } else {
+      startAttributionWindow(clientEventId, team, 'POINT');
+    }
   };
+
   const onAction = (team: TeamKey, action: string) => {
     if (scoringLocked) return;
     const upper = String(action).toUpperCase();
