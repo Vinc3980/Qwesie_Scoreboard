@@ -355,20 +355,24 @@ export const MatchStatsScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
   );
 };
 
-const PlayerChip: React.FC<{ p: any; side: 'A'|'B'; showPos?: boolean; delay?: number }> = ({ p, side, showPos, delay = 0 }) => {
+const PlayerChip: React.FC<{ p: any; side: 'A'|'B'; showPos?: boolean; delay?: number; compact?: boolean }> = ({ p, side, showPos, delay = 0, compact }) => {
   const name = asText(p?.name); const jersey = p?.jerseyNumber ?? p?.number;
   if (!name && jersey == null) return null;
   const color = side === 'A' ? 'var(--team-a)' : 'var(--team-b)';
   const tcolor = side === 'A' ? 'var(--team-a-text)' : 'var(--team-b-text)';
   const markers = [p?.isCaptain ? 'C' : null, p?.isLibero ? 'L' : null].filter(Boolean).join(' · ');
   const pos = asText(p?.position);
+  const numSize = compact ? 40 : 54;
+  const nameSize = compact ? 26 : 34;
+  const posSize = compact ? 18 : 24;
+  const pad = compact ? '6px 8px' : '10px 12px';
   return (
     <Fade delay={delay}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-        {jersey != null ? <div style={{ minWidth: 54, height: 54, background: color, color: tcolor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 34, fontWeight: 800 }} className="tabular-score">{jersey}</div> : null}
+      <div style={{ display: 'flex', alignItems: 'center', gap: compact ? 8 : 12, padding: pad, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', minWidth: 0 }}>
+        {jersey != null ? <div style={{ minWidth: numSize, width: numSize, height: numSize, background: color, color: tcolor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: compact ? 24 : 34, fontWeight: 800, flexShrink: 0 }} className="tabular-score">{jersey}</div> : null}
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 34, fontWeight: 800, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name || `#${jersey}`}{markers ? <span style={{ fontSize: 22, marginLeft: 8, color: '#ffd166', verticalAlign: 'middle' }}>{markers}</span> : null}</div>
-          {showPos && (pos || markers) ? <div style={{ fontSize: 24, color: 'var(--broadcast-muted)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>{pos || ''}</div> : null}
+          <div style={{ fontSize: nameSize, fontWeight: 800, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name || `#${jersey}`}{markers ? <span style={{ fontSize: compact ? 16 : 22, marginLeft: 6, color: '#ffd166', verticalAlign: 'middle' }}>{markers}</span> : null}</div>
+          {showPos && (pos || markers) ? <div style={{ fontSize: posSize, color: 'var(--broadcast-muted)', letterSpacing: '0.08em', textTransform: 'uppercase', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{pos || ''}</div> : null}
         </div>
       </div>
     </Fade>
@@ -630,37 +634,38 @@ export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
   const refs = Array.isArray((match as any)?.officials) ? (match as any).officials : [];
   const refLine = refs.length ? refs.map((r: any) => [r?.role, r?.name].filter(Boolean).join(': ')).join('  •  ') : '';
   const side = (s: 'A' | 'B', delay: number) => {
-    const t = match?.teams?.[s] || {};
+    const tm = match?.teams?.[s] || {};
     const color = s === 'A' ? 'var(--team-a)' : 'var(--team-b)';
     const tcolor = s === 'A' ? 'var(--team-a-text)' : 'var(--team-b-text)';
-    const name = asText(t.name) || s;
-    const roster = getPlayers(t);
+    const name = asText(tm.name) || s;
+    const roster = getPlayers(tm);
+    const compact = roster.length > 6;
     return (
-      <Fade delay={delay}>
-        <div style={{ height: '100%', minHeight: 0, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          <div style={{ padding: 20, background: color, color: tcolor, display: 'flex', alignItems: 'center', gap: 16, flexShrink: 0 }}>
-            <TeamLogo src={asText(t.logoUrl)} name={name} shortName={asText(t.shortName) || name} color="rgba(255,255,255,0.18)" textColor={tcolor} size={86} />
+      <div style={{ minHeight: 0, height: '100%', display: 'flex' }}>
+        <div style={{ flex: 1, minHeight: 0, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div style={{ padding: compact ? '10px 14px' : 14, background: color, color: tcolor, display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+            <TeamLogo src={asText(tm.logoUrl)} name={name} shortName={asText(tm.shortName) || name} color="rgba(255,255,255,0.18)" textColor={tcolor} size={compact ? 60 : 72} />
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 58, fontWeight: 800, lineHeight: 1, textTransform: 'uppercase' }}>{name}</div>
-              {asText(t.shortName) ? <div style={{ fontSize: 28, letterSpacing: '0.14em', opacity: 0.9 }}>{asText(t.shortName)}</div> : null}
+              <div style={{ fontSize: compact ? 40 : 48, fontWeight: 800, lineHeight: 1, textTransform: 'uppercase' }}>{name}</div>
+              {asText(tm.shortName) ? <div style={{ fontSize: compact ? 18 : 22, letterSpacing: '0.14em', opacity: 0.9 }}>{asText(tm.shortName)}</div> : null}
             </div>
           </div>
-          <div style={{ padding: 16, display: 'grid', gap: 8, alignContent: 'start', overflow: 'auto', minHeight: 0, flex: 1 }}>
-            {roster.map((p: any, i: number) => <PlayerChip key={p?.id || i} p={p} side={s} showPos delay={delay + 0.05 + i * 0.03} />)}
+          <div style={{ padding: 8, display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : '1fr', gap: 4, alignContent: 'start', overflow: 'hidden', minHeight: 0, flex: 1 }}>
+            {roster.map((p: any, i: number) => <PlayerChip key={p?.id || i} p={p} side={s} showPos compact={compact} delay={delay + 0.02 + i * 0.015} />)}
             {!roster.length ? <div style={{ fontSize: 28, color: 'var(--broadcast-muted)' }}>Roster not available.</div> : null}
           </div>
         </div>
-      </Fade>
+      </div>
     );
   };
   return (
     <SceneShell>
       <HeaderBand match={match} title="Team Introduction" subtitle={subtitle} />
-      <div style={{ flex: 1, minHeight: 0, padding: 28, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, overflow: 'hidden' }}>
+      <div style={{ flex: 1, minHeight: 0, padding: '18px 24px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, overflow: 'hidden' }}>
         {side('A', 0.05)}
         {side('B', 0.1)}
       </div>
-      {refLine ? <div style={{ padding: '10px 28px 18px', fontSize: 22, color: '#d6deea', letterSpacing: '0.06em', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.18)' }}>OFFICIALS: {refLine}</div> : null}
+      {refLine ? <div style={{ padding: '8px 24px 14px', fontSize: 20, color: '#d6deea', letterSpacing: '0.06em', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.18)', flexShrink: 0 }}>OFFICIALS: {refLine}</div> : null}
     </SceneShell>
   );
 };
