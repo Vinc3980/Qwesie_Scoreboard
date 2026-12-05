@@ -627,6 +627,8 @@ function resolveSpotlightPlayer(match: AnyMatch, payload: any) {
 
 export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
   const subtitle = [asText(match?.tournament), asText(match?.division)].filter(Boolean).join(' · ') || null;
+  const refs = Array.isArray((match as any)?.officials) ? (match as any).officials : [];
+  const refLine = refs.length ? refs.map((r: any) => [r?.role, r?.name].filter(Boolean).join(': ')).join('  •  ') : '';
   const side = (s: 'A' | 'B', delay: number) => {
     const t = match?.teams?.[s] || {};
     const color = s === 'A' ? 'var(--team-a)' : 'var(--team-b)';
@@ -635,15 +637,15 @@ export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
     const roster = getPlayers(t);
     return (
       <Fade delay={delay}>
-        <div style={{ height: '100%', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column' }}>
-          <div style={{ padding: 20, background: color, color: tcolor, display: 'flex', alignItems: 'center', gap: 16 }}>
+        <div style={{ height: '100%', minHeight: 0, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div style={{ padding: 20, background: color, color: tcolor, display: 'flex', alignItems: 'center', gap: 16, flexShrink: 0 }}>
             <TeamLogo src={asText(t.logoUrl)} name={name} shortName={asText(t.shortName) || name} color="rgba(255,255,255,0.18)" textColor={tcolor} size={86} />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 58, fontWeight: 800, lineHeight: 1, textTransform: 'uppercase' }}>{name}</div>
               {asText(t.shortName) ? <div style={{ fontSize: 28, letterSpacing: '0.14em', opacity: 0.9 }}>{asText(t.shortName)}</div> : null}
             </div>
           </div>
-          <div style={{ padding: 16, display: 'grid', gap: 8, alignContent: 'start' }}>
+          <div style={{ padding: 16, display: 'grid', gap: 8, alignContent: 'start', overflow: 'auto', minHeight: 0, flex: 1 }}>
             {roster.map((p: any, i: number) => <PlayerChip key={p?.id || i} p={p} side={s} showPos delay={delay + 0.05 + i * 0.03} />)}
             {!roster.length ? <div style={{ fontSize: 28, color: 'var(--broadcast-muted)' }}>Roster not available.</div> : null}
           </div>
@@ -654,10 +656,11 @@ export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
   return (
     <SceneShell>
       <HeaderBand match={match} title="Team Introduction" subtitle={subtitle} />
-      <div style={{ flex: 1, padding: 28, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
+      <div style={{ flex: 1, minHeight: 0, padding: 28, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24, overflow: 'hidden' }}>
         {side('A', 0.05)}
         {side('B', 0.1)}
       </div>
+      {refLine ? <div style={{ padding: '10px 28px 18px', fontSize: 22, color: '#d6deea', letterSpacing: '0.06em', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.18)' }}>OFFICIALS: {refLine}</div> : null}
     </SceneShell>
   );
 };
@@ -1004,6 +1007,8 @@ export const MatchIntroTeams: React.FC<{ match: AnyMatch; scene?: AnyScene }> = 
   const when = asText(match?.scheduledAt || match?.match_date || match?.started_at);
   const court = asText(match?.court);
   const comp = [asText(match?.tournament), asText(match?.division)].filter(Boolean).join(' • ');
+  const refs = Array.isArray((match as any)?.officials) ? (match as any).officials : [];
+  const refLine = refs.map((r: any) => [r?.role, r?.name].filter(Boolean).join(': ')).filter(Boolean).join('  •  ');
   const side = (sideKey: 'A' | 'B', align: 'left' | 'right', delay: number) => {
     const t = sideKey === 'A' ? tA : tB;
     const color = sideKey === 'A' ? 'var(--team-a)' : 'var(--team-b)';
@@ -1031,6 +1036,7 @@ export const MatchIntroTeams: React.FC<{ match: AnyMatch; scene?: AnyScene }> = 
         </div></Fade>
         {side('B', 'right', 0.14)}
       </div>
+      {refLine ? <div style={{ padding: '10px 28px 18px', fontSize: 22, color: '#d6deea', letterSpacing: '0.06em', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.18)' }}>OFFICIALS: {refLine}</div> : null}
     </SceneShell>
   );
 };
