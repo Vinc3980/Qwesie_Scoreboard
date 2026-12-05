@@ -188,10 +188,22 @@ export function toState(row: any, revision = 0, resolvedTheme?: any, resolvedBra
 
   // Keep legacy scorebug fields populated for backward compatibility.
   const legacyFromTheme = legacyScorebugSettingsFromTheme(themeConfig as any, legacySettings.visible, legacySettings.showPreMatch);
+  const rawMode = String(sb.mode || payload.scorebugMode || '').toLowerCase();
+  const scorebugMode: 'auto' | 'on' | 'off' = rawMode === 'on' || rawMode === 'off' || rawMode === 'auto'
+    ? (rawMode as any)
+    : (legacySettings.visible === false ? 'off' : 'auto');
+  const isFullScreenGraphic = !!template || (scene !== 'PLAY' && ['SET_BREAK', 'TIMEOUT', 'MATCH_STATS', 'LINEUPS', 'HEAD_TO_HEAD', 'PLAYER_SPOTLIGHT', 'MATCH_MOMENTUM', 'FINAL', 'BREAK_SLATE'].includes(scene));
+  const effectiveVisible = scorebugMode === 'off'
+    ? false
+    : scorebugMode === 'on'
+      ? true
+      : (legacySettings.visible && !(isFullScreenGraphic && String(template || '').toUpperCase() !== 'PLAYER_ACTION'));
+
   const effectiveScorebug = {
     ...legacyFromTheme,
     // Operational toggles remain server-authoritative from row/payload.
-    visible: legacySettings.visible,
+    visible: effectiveVisible,
+    mode: scorebugMode,
     showPreMatch: legacySettings.showPreMatch,
     // If payload has explicit legacy toggles, keep them when no explicit theme assignment.
     showSetHistory: payload.scorebugThemeExplicit ? (themeConfig as any).content?.showSetHistory ?? legacyFromTheme.showSetHistory : legacySettings.showSetHistory,
@@ -577,7 +589,22 @@ export async function onMatchEventCommitted(matchId: string, eventType: string) 
   const auto = { ...DEFAULT_AUTO, ...(((row.payload as any)?.autoTriggers)||{}) };
   if (row.lockScene) return;
 
-  if (eventType === 'SET_COMPLETED' && auto.setBreakEnabled) {
+  if (eventType === 'MATCH_STARTED') {
+    // When a match goes live, make the match intro ready on-screen so the
+    // operator can present it before taking the scorebug. Do not override an
+    // operator-selected graphic or a locked scene.
+    const scene = (row.scene as Scene) || 'PLAY';
+    const activeTemplate = String((row.payload as any)?.activeTemplate || (scene === 'PLAY' ? 'SCOREBUG' : ''));
+    const hasActiveGraphic = scene !== 'PLAY' && activeTemplate && activeTemplate !== 'SCOREBUG';
+    if (!hasActiveGraphic) {
+      try {
+        await applyProgramCue(matchId, { template: 'MATCH_INTRO', payload: {}, duration: null, autoReturn: false });
+      } catch (e) {
+        logger.warn(`MATCH_STARTED intro cue failed for ${matchId}: ${(e as Error)?.message || e}`);
+      }
+    }
+    return;
+  } else if (eventType === 'SET_COMPLETED' && auto.setBreakEnabled) {
     const match = await prisma.match.findUnique({ where: { id: matchId }, select: { bestOfSets: true } });
     const completedSet = await prisma.matchSet.count({ where: { matchId, status: 'COMPLETED' as any } });
     const midAfter = auto.midMatchAfterSet == null ? defaultMidMatchSet(match?.bestOfSets) : Number(auto.midMatchAfterSet);
@@ -600,6 +627,14 @@ export async function onMatchEventCommitted(matchId: string, eventType: string) 
     if (match?.status === 'COMPLETED' && auto.finalEnabled) await autoTransition(matchId, 'FINAL', null);
     if (match?.status === 'LIVE') {
       try { const { seq } = await readIntroSequenceRow(matchId); if (seq.runDuringBreak && seq.status === 'running') await controlIntroSequence(matchId, { action: 'stop' }); } catch {}
+      // Also make match intro ready on screen when going live via status change.
+      const cur = await ensureRow(matchId);
+      const scene = (cur.scene as Scene) || 'PLAY';
+      const activeTemplate = String((cur.payload as any)?.activeTemplate || (scene === 'PLAY' ? 'SCOREBUG' : ''));
+      const hasActiveGraphic = scene !== 'PLAY' && activeTemplate && activeTemplate !== 'SCOREBUG';
+      if (!hasActiveGraphic) {
+        try { await applyProgramCue(matchId, { template: 'MATCH_INTRO', payload: {}, duration: null, autoReturn: false }); } catch (e) { logger.warn(`MATCH_STATUS_CHANGED intro cue failed for ${matchId}: ${(e as Error)?.message || e}`); }
+      }
     }
   } else if (eventType === 'SET_STARTED') {
     try { const { seq } = await readIntroSequenceRow(matchId); if (seq.runDuringBreak && seq.status === 'running') await controlIntroSequence(matchId, { action: 'stop' }); } catch {}
@@ -632,7 +667,7 @@ export async function applyResume(matchId: string) {
   return emitProgram(matchId, updated);
 }
 
-export async function setOutputScene(matchId: string, input: { scene?: Scene; lock?: boolean; timerEndsAt?: string | null; template?: string | null; payload?: Record<string, any>; startedAt?: string | null; scorebug?: { visible?: boolean; variant?: string; position?: string; scale?: number; showSetHistory?: boolean; showPreMatch?: boolean; showLogos?: boolean; showTournament?: boolean; tournamentLabel?: string | null } }) {
+export async function setOutputScene(matchId: string, input: { scene?: Scene; lock?: boolean; timerEndsAt?: string | null; template?: string | null; payload?: Record<string, any>; startedAt?: string | null; scorebug?: { visible?: boolean; mode?: 'auto' | 'on' | 'off'; variant?: string; position?: string; scale?: number; showSetHistory?: boolean; showPreMatch?: boolean; showLogos?: boolean; showTournament?: boolean; tournamentLabel?: string | null } }) {
   const prev = await ensureRow(matchId);
   const prevPayload = (prev.payload as any) || {};
   const nextScene = (input.scene ?? (prev.scene as Scene) ?? 'PLAY') as Scene;
@@ -655,13 +690,18 @@ export async function setOutputScene(matchId: string, input: { scene?: Scene; lo
   }
 
   if (input.scorebug) {
+    const prevScorebug = payload.scorebug || {};
+    const nextMode = input.scorebug.mode ?? prevScorebug.mode ?? (input.scorebug.visible === false ? 'off' : input.scorebug.visible === true ? 'on' : undefined);
     if (input.scorebug.visible != null) data.scorebugVisible = !!input.scorebug.visible;
+    if (nextMode === 'off') data.scorebugVisible = false;
+    if (nextMode === 'on') data.scorebugVisible = true;
     if (input.scorebug.variant != null) data.scorebugVariant = input.scorebug.variant;
     if (input.scorebug.position != null) data.scorebugPosition = input.scorebug.position;
     if (input.scorebug.scale != null) data.scorebugScale = Number(input.scorebug.scale);
-    const prevScorebug = payload.scorebug || {};
     payload.scorebug = {
       ...prevScorebug,
+      ...(nextMode ? { mode: nextMode } : {}),
+      ...(input.scorebug.visible != null ? { visible: !!input.scorebug.visible } : {}),
       ...(input.scorebug.showSetHistory != null ? { showSetHistory: !!input.scorebug.showSetHistory } : {}),
       ...(input.scorebug.showPreMatch != null ? { showPreMatch: !!input.scorebug.showPreMatch } : {}),
       ...(input.scorebug.showLogos != null ? { showLogos: !!input.scorebug.showLogos } : {}),

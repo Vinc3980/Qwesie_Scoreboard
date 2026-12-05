@@ -96,6 +96,17 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
     return connected ? 'connected' : 'waiting';
   };
 
+  const diagnoseCourt = async () => {
+    try {
+      const r = await systemApi.activeCourtMatch(courtValue);
+      setCourtActive(r || null);
+      if (!r?.matchId) notify.info(`Court "${courtValue}" resolved (key: ${r?.courtKey || '?'}) but has no on-air/in-play/scheduled match.`);
+      else notify.success(`Court "${courtValue}" resolves to #${r?.match?.matchNumber || '?'} ${r?.match?.homeTeamName || 'Home'} vs ${r?.match?.awayTeamName || 'Away'} (${r?.status || r?.source || 'match'})`);
+    } catch (e: any) {
+      notify.error(e?.message || 'Court diagnosis failed');
+    }
+  };
+
   const matchStatus = String(match?.status || courtActive?.status || '').toUpperCase();
   const diagnostics = useMemo(() => {
     const out: string[] = [];
@@ -114,6 +125,15 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
     const url = urls[kind];
     const state = statusFor(kind);
     const connected = state === 'connected';
+    const courtUnresolved = !!courtValue && courtActive && !courtActive.matchId;
+    const hasOtherClients = totalClients > 0 && !connected;
+    const cause = connected
+      ? null
+      : courtUnresolved
+        ? `Page can load, but court "${courtValue}" has no on-air/live/scheduled match to follow. Set a match to this court and make it on-air.`
+        : hasOtherClients
+          ? `Other output clients are connected, but none for this ${kind} output type. Open this exact URL in OBS/Browser and confirm it is not blocked.`
+          : `No browser has opened this URL yet. In OBS: Sources > + > Browser > paste the URL. If using Render, the server may be waking up (retry is automatic once the page loads).`;
     return (
       <div key={kind} className="rounded-xl border border-border p-4 bg-surface-raised space-y-3 text-fg">
         <div className="flex items-start justify-between gap-3">
@@ -128,10 +148,9 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           <div className="shrink-0 hidden sm:block"><Qr url={url} /></div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {kind === 'all' ? (
-            <Button size="sm" variant="secondary" onClick={() => copy(url, 'OBS URL copied')}><Copy className="w-4 h-4" />Copy OBS URL</Button>
-          ) : null}
-          <Button size="sm" variant="outline" onClick={() => window.open(withOverlayBg(url, 'checker'), '_blank')}><ExternalLink className="w-4 h-4" />Open preview (checkerboard)</Button>
+          <Button size="sm" variant="secondary" onClick={() => copy(url, 'OBS URL copied')}><Copy className="w-4 h-4" />Copy OBS URL</Button>
+          <Button size="sm" variant="outline" onClick={() => window.open(withOverlayBg(url, 'checker'), '_blank')}><ExternalLink className="w-4 h-4" />Open preview</Button>
+          <Button size="sm" variant="ghost" onClick={() => window.open(withOverlayBg(url + (url.includes('?') ? '&' : '?') + 'debug=1', 'checker'), '_blank')}><Wifi className="w-4 h-4" />Open with debug</Button>
         </div>
         <div className="text-xs text-fg-muted">
           <div className="font-semibold text-fg mb-0.5">OBS settings</div>
@@ -148,6 +167,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
               : `(scorebug ${counts.scorebug || 0}, graphics ${counts.graphics || 0})`}
           </span>
         </div>
+        {!connected && cause && <div className="text-xs text-fg-muted bg-surface-sunken border border-border rounded-lg px-3 py-2">{cause}</div>}
       </div>
     );
   };
@@ -156,6 +176,8 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
     if (!matchId) return notify.info('Open/select a match to apply scorebug settings');
     try { await broadcastApi.setScene(matchId, { scorebug: patch }); notify.success('Scorebug updated'); refresh(); } catch (e: any) { notify.error(e.message); }
   };
+  const scorebugMode = String((scene as any)?.scorebug?.mode || ((scene as any)?.scorebug?.visible === false ? 'off' : 'auto'));
+  const scorebugEffective = (scene as any)?.scorebug?.visible !== false;
   const sendTestGraphic = async () => {
     if (!matchId) return notify.info('Select a match first');
     try {
@@ -241,6 +263,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           </div>
           <div className="flex gap-2">
             <Button variant="outline" onClick={refresh}><RefreshCw className="w-4 h-4" />Refresh</Button>
+            <Button variant="outline" onClick={diagnoseCourt}><Wifi className="w-4 h-4" />Diagnose court</Button>
             <Button variant="secondary" onClick={() => copy(urls.all, 'OBS URL copied')}><Copy className="w-4 h-4" />Copy OBS URL</Button>
           </div>
         </div>
@@ -250,6 +273,17 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           <span className="font-semibold">{totalClients > 0 ? 'Clients connected' : 'No clients detected'}</span>
           <span className="text-xs text-fg-muted">Total {totalClients} (scorebug {counts.scorebug}, graphics {counts.graphics}, console {counts.console}, other {counts.other})</span>
           <span className="text-xs text-fg-muted">{secondsAgo == null ? '' : `• last update ${secondsAgo}s ago`}</span>
+        </div>
+
+        <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-fg">Scorebug:</span>
+          <span className={`text-xs px-2 py-0.5 rounded-full border ${scorebugEffective ? 'border-success/40 text-success bg-success-subtle' : 'border-warning/40 text-warning bg-warning-subtle'}`}>{scorebugEffective ? 'ON AIR' : 'OFF AIR'}</span>
+          <span className="text-xs text-fg-muted">mode {scorebugMode}</span>
+          <div className="flex gap-1 ml-auto">
+            <Button size="sm" variant={scorebugMode === 'auto' ? 'primary' : 'outline'} onClick={() => setScorebug({ mode: 'auto', visible: true })}>Auto</Button>
+            <Button size="sm" variant={scorebugMode === 'on' ? 'primary' : 'outline'} onClick={() => setScorebug({ mode: 'on', visible: true })}>On</Button>
+            <Button size="sm" variant={scorebugMode === 'off' ? 'primary' : 'outline'} onClick={() => setScorebug({ mode: 'off', visible: false })}>Off</Button>
+          </div>
         </div>
 
         <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm flex flex-wrap items-center gap-2">
@@ -268,7 +302,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           {renderGuidedBlock('Graphics', 'graphics')}
           {renderGuidedBlock('All-in-one (Scorebug + Graphics)', 'all')}
         </div>
-        <p className="text-xs text-fg-muted">Stable OBS-facing URLs for court <span className="font-semibold text-fg">{courtValue}</span> (<code className="text-fg">/out/court/{encodeURIComponent(courtValue)}/{'{'}scorebug|graphics|all{'}'}</code>). Paste once in OBS; they follow the active match on the court.</p>
+        <p className="text-xs text-fg-muted">Stable OBS-facing URLs for court <span className="font-semibold text-fg">{courtValue}</span> (<code className="text-fg">/out/court/{'{'}court-slug{'}'}/{'{'}scorebug|graphics|all{'}'}</code>). Paste once in OBS; they follow the active match on the court. Court names with slashes/special characters are slugged automatically (legacy encoded URLs still resolve).</p>
 
         <details className="rounded-xl border border-border p-3 bg-surface-raised" open>
           <summary className="font-bold text-sm cursor-pointer text-fg">Why is my overlay blank?</summary>

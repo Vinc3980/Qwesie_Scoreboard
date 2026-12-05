@@ -27,6 +27,7 @@ export function useOutputStream(opts: { matchId?: string; court?: string; debug?
   const pollRef = useRef<number | null>(null);
   const backoffRef = useRef(1000);
   const heartbeatRef = useRef(0);
+  const pendingPatchRef = useRef<MatchStatePatch | null>(null);
 
   // No explicit match (e.g. /overlay/scorebug): resolve the live match, else the
   // next scheduled match, else the latest finished match.
@@ -65,7 +66,16 @@ export function useOutputStream(opts: { matchId?: string; court?: string; debug?
       if (revRef.current > nextRev && activeMatchId && next.id === activeMatchId) return; // never regress
       revRef.current = Math.max(revRef.current, nextRev);
       // Skip the re-render when the poll returns the revision we already have.
-      setMatch((prev) => (prev && prev.id === next.id && ((prev as any).revision ?? 0) === nextRev ? prev : next));
+      setMatch((prev) => {
+        if (prev && prev.id === next.id && ((prev as any).revision ?? 0) === nextRev) return prev;
+        const pending = pendingPatchRef.current;
+        if (pending && pending.id === next.id && (pending.revision ?? 0) > nextRev) {
+          pendingPatchRef.current = null;
+          return applyMatchStatePatch(next, pending);
+        }
+        if (pending && (pending.revision ?? 0) <= nextRev) pendingPatchRef.current = null;
+        return next;
+      });
       setLastGoodAt(Date.now());
       setLastSnapshotAt(Date.now());
       setLastError(null);
@@ -84,21 +94,34 @@ export function useOutputStream(opts: { matchId?: string; court?: string; debug?
       } catch {}
     };
 
-    const fetchFallback = async () => {
+    let lastFetchAt = 0;
+    let fetchInFlight: Promise<void> | null = null;
+    const fetchFallback = async (force = false) => {
       if (!activeMatchId) return;
-      try {
-        const [m, s] = await Promise.all([matchApi.getMatchById(activeMatchId), broadcastApi.getGraphicState(activeMatchId).catch(() => null)]);
-        if (cancelled) return;
-        applyMatch(m);
-        // scene endpoint preferred
+      const now = Date.now();
+      if (!force && fetchInFlight) return fetchInFlight;
+      if (!force && now - lastFetchAt < 750) return; // dedupe connect+mount/poll bursts
+      lastFetchAt = now;
+      let run!: Promise<void>;
+      run = (async () => {
         try {
-          const res = await fetch(`/api/v1/broadcast/${activeMatchId}/scene`, { credentials: 'include' });
-          if (res.ok) { const j = await res.json(); if (j?.data) applyScene(j.data); else if (s) applyScene(s); }
-          else if (s) applyScene(s);
-        } catch { if (s) applyScene(s); }
-      } catch (e: any) {
-        if (!cancelled) setLastError(e?.message || 'Snapshot fetch failed');
-      }
+          const [m, s] = await Promise.all([matchApi.getMatchById(activeMatchId), broadcastApi.getGraphicState(activeMatchId).catch(() => null)]);
+          if (cancelled) return;
+          applyMatch(m);
+          // scene endpoint preferred
+          try {
+            const res = await fetch(`/api/v1/broadcast/${activeMatchId}/scene`, { credentials: 'include' });
+            if (res.ok) { const j = await res.json(); if (j?.data) applyScene(j.data); else if (s) applyScene(s); }
+            else if (s) applyScene(s);
+          } catch { if (s) applyScene(s); }
+        } catch (e: any) {
+          if (!cancelled) setLastError(e?.message || 'Snapshot fetch failed');
+        } finally {
+          if (fetchInFlight === run) fetchInFlight = null;
+        }
+      })();
+      fetchInFlight = run;
+      return run;
     };
 
     const onConnect = async () => {
@@ -126,7 +149,19 @@ export function useOutputStream(opts: { matchId?: string; court?: string; debug?
       if (revRef.current > nextRev) return;
       revRef.current = Math.max(revRef.current, nextRev);
       const receivedAt = Date.now();
-      setMatch((prev) => (prev ? applyMatchStatePatch(prev, { ...patch, perf: { ...(patch.perf || {}), receivedAt: new Date(receivedAt).toISOString() } as any }) : prev));
+      setMatch((prev) => {
+        if (!prev) {
+          // Snapshot not applied yet (race on connect). Keep the patch and
+          // force a snapshot fetch so the update is never silently dropped.
+          const curPending = pendingPatchRef.current;
+          if (!curPending || (patch.revision ?? 0) >= (curPending.revision ?? 0)) {
+            pendingPatchRef.current = { ...patch, perf: { ...(patch.perf || {}), receivedAt: new Date(receivedAt).toISOString() } as any };
+          }
+          void fetchFallback();
+          return prev;
+        }
+        return applyMatchStatePatch(prev, { ...patch, perf: { ...(patch.perf || {}), receivedAt: new Date(receivedAt).toISOString() } as any });
+      });
       setLastGoodAt(receivedAt);
       try {
         const committed = patch.perf?.committedAt ? new Date(patch.perf.committedAt).getTime() : NaN;

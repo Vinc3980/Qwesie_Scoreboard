@@ -75,6 +75,15 @@ function removePending(snapshot: MatchStoreSnapshot, ids: Set<string>): MatchSto
   return { ...snapshot, pendingOps };
 }
 
+const STALE_PENDING_MS = 45_000;
+
+function pruneStalePending(snapshot: MatchStoreSnapshot, now = Date.now()): MatchStoreSnapshot {
+  if (!snapshot.pendingOps.length) return snapshot;
+  const pendingOps = snapshot.pendingOps.filter((op) => (now - (op.createdAt || now)) < STALE_PENDING_MS);
+  if (pendingOps.length === snapshot.pendingOps.length) return snapshot;
+  return { ...snapshot, pendingOps };
+}
+
 function revisionOf(state: MatchState | null | undefined): number | null {
   if (!state) return null;
   return Number((state as any).revision ?? 0);
@@ -100,20 +109,21 @@ export function ingestState(
 ): MatchStoreSnapshot {
   if (!incoming?.id) return snapshot;
   if (isOptimisticView(incoming)) return snapshot; // never treat a merged view as server truth
-  if (snapshot.serverState === incoming && !ackedClientEventIds.length) return snapshot;
+  if (snapshot.serverState === incoming && !ackedClientEventIds.length) return pruneStalePending(snapshot);
   const currentRev = revisionOf(snapshot.serverState);
   const incomingRev = revisionOf(incoming)!;
-  if (currentRev !== null && incomingRev < currentRev) return snapshot;
+  if (currentRev !== null && incomingRev < currentRev) return pruneStalePending(snapshot);
 
   if (currentRev !== null && incomingRev === currentRev) {
     const ids = clientEventIdsInState(incoming);
     for (const id of ackedClientEventIds) if (id) ids.add(String(id));
-    return ids.size ? removePending(snapshot, ids) : snapshot;
+    const next = ids.size ? removePending(snapshot, ids) : snapshot;
+    return pruneStalePending(next);
   }
 
   const ids = clientEventIdsInState(incoming);
   for (const id of ackedClientEventIds) if (id) ids.add(String(id));
-  return removePending({ ...snapshot, serverState: incoming }, ids);
+  return pruneStalePending(removePending({ ...snapshot, serverState: incoming }, ids));
 }
 
 /**

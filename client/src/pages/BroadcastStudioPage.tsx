@@ -17,6 +17,7 @@ import { buildCourtOutputUrl, resolveOutputBaseUrl } from '../utils/outputUrls.j
 
 const scorebugDefaults = {
   visible: true,
+  mode: 'auto' as 'auto' | 'on' | 'off',
   position: 'top-left',
   scale: 1,
   variant: 'classic',
@@ -36,8 +37,10 @@ const BREAK_TYPES = [
 ] as const;
 
 function scorebugPatchFrom(cfg: any) {
+  const mode = (cfg.mode === 'on' || cfg.mode === 'off' || cfg.mode === 'auto') ? cfg.mode : (cfg.visible ? 'auto' : 'off');
   return {
-    visible: !!cfg.visible,
+    visible: mode !== 'off',
+    mode,
     position: cfg.position || 'top-left',
     scale: Number(cfg.scale) || 1,
     variant: cfg.variant || 'classic',
@@ -51,9 +54,13 @@ function scorebugPatchFrom(cfg: any) {
 
 function mergeScorebugFromServer(prev: any, sb: any) {
   if (!sb) return prev;
+  const mode = (sb.mode === 'on' || sb.mode === 'off' || sb.mode === 'auto')
+    ? sb.mode
+    : (sb.visible === false ? 'off' : (prev.mode || 'auto'));
   return {
     ...prev,
     visible: sb.visible ?? prev.visible,
+    mode,
     position: sb.position ?? prev.position,
     scale: sb.scale ?? prev.scale,
     variant: sb.variant ?? prev.variant,
@@ -436,7 +443,7 @@ export const BroadcastStudioPage: React.FC = () => {
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div><Label>Visibility</Label><Select value={String(scorebugCfg.visible)} onChange={(e)=>updateScorebug({ visible: e.target.value==='true' })}><option value="true">Visible</option><option value="false">Hidden</option></Select></div>
+                <div><Label>Scorebug mode</Label><Select value={String(scorebugCfg.mode || (scorebugCfg.visible ? 'auto' : 'off'))} onChange={(e)=>updateScorebug({ mode: e.target.value as any, visible: e.target.value !== 'off' })}><option value="auto">Auto (hide on full-screen graphics)</option><option value="on">On (always show)</option><option value="off">Off (hidden)</option></Select></div>
                 <div><Label>Display</Label><Select value={scorebugCfg.variant || 'classic'} onChange={(e)=>updateScorebug({ variant: e.target.value })}><option value="classic">Classic (full)</option><option value="compact">Compact</option><option value="wide">Wide (full)</option></Select></div>
                 <div><Label>Position</Label><Select value={scorebugCfg.position} onChange={(e)=>updateScorebug({ position: e.target.value })}><option value="top-left">Top Left</option><option value="top-right">Top Right</option><option value="bottom-left">Bottom Left</option><option value="bottom-right">Bottom Right</option></Select></div>
                 <div><Label>Scale</Label><Select value={String(scorebugCfg.scale)} onChange={(e)=>updateScorebug({ scale: Number(e.target.value) })}><option value="0.85">85%</option><option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option></Select></div>

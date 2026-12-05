@@ -908,17 +908,25 @@ export class MatchService {
 
     if (correctionAsUndo || delta < 0) {
       clearFullAutoEndTimer(matchId);
-      await onMatchEventCommitted(matchId, 'UNDO');
-      return this.emitAndGet(matchId);
+      const statePromise = this.emitAndGet(matchId);
+      void statePromise.then(() => onMatchEventCommitted(matchId, 'UNDO')).catch((e: any) => {
+        logger.warn(`Post-write side effect UNDO failed for ${matchId}: ${e?.message || e}`);
+      });
+      return statePromise;
     }
     if (result?.rotationOccurred) {
       if (result?.matchCompleted) { clearNextSetAutoStartTimer(matchId); clearFullAutoEndTimer(matchId); }
       else if (result?.setCompleted && (result as any).nextSetNumber) { clearFullAutoEndTimer(matchId); this.scheduleNextSetAutoStartIfNeeded(matchId, (result as any).nextSetNumber).catch(() => {}); }
       else if ((result as any)?.pendingEnd && (result as any).autoEndMs != null) { this.scheduleFullAutoEnd(matchId, (result as any).autoEndMs); }
       if (result?.matchCompleted && (match as any).competitionId) { invalidateStandingsCache((match as any).competitionId); invalidatePlayerLeaderboardCache((match as any).competitionId); }
-      await onMatchEventCommitted(matchId, result?.matchCompleted ? 'MATCH_COMPLETED' : result?.setCompleted ? 'SET_COMPLETED' : 'POINT_AWARDED');
-      if (result?.rotationOccurred) await onMatchEventCommitted(matchId, 'ROTATION_ADVANCED');
-      return this.emitAndGet(matchId);
+      // Emit the updated match state first so scorebug/output reflects the point immediately.
+      // Broadcast automation (break/scene transitions) runs after, off the critical path.
+      const statePromise = this.emitAndGet(matchId);
+      const primaryEvent = result?.matchCompleted ? 'MATCH_COMPLETED' : result?.setCompleted ? 'SET_COMPLETED' : 'POINT_AWARDED';
+      void statePromise.then(() => onMatchEventCommitted(matchId, primaryEvent)).then(() => onMatchEventCommitted(matchId, 'ROTATION_ADVANCED')).catch((e: any) => {
+        logger.warn(`Post-write side effect failed for ${matchId}: ${e?.message || e}`);
+      });
+      return statePromise;
     }
     // Fast path: patch the cached state and emit a compact delta so the point
     // is visible immediately. The authoritative rebuild (stats, events,
@@ -990,8 +998,12 @@ export class MatchService {
       else if (result?.setCompleted && (result as any).nextSetNumber) { clearFullAutoEndTimer(matchId); this.scheduleNextSetAutoStartIfNeeded(matchId, (result as any).nextSetNumber).catch(() => {}); }
       else if ((result as any)?.pendingEnd && (result as any).autoEndMs != null) { this.scheduleFullAutoEnd(matchId, (result as any).autoEndMs); }
       if (result?.matchCompleted && (match as any).competitionId) { invalidateStandingsCache((match as any).competitionId); invalidatePlayerLeaderboardCache((match as any).competitionId); }
-      await onMatchEventCommitted(matchId, result?.matchCompleted ? 'MATCH_COMPLETED' : result?.setCompleted ? 'SET_COMPLETED' : 'ACTION_RECORDED');
-      return this.emitAndGet(matchId);
+      const statePromise = this.emitAndGet(matchId);
+      const primaryEvent = result?.matchCompleted ? 'MATCH_COMPLETED' : result?.setCompleted ? 'SET_COMPLETED' : 'ACTION_RECORDED';
+      void statePromise.then(() => onMatchEventCommitted(matchId, primaryEvent)).catch((e: any) => {
+        logger.warn(`Post-write side effect failed for ${matchId}: ${e?.message || e}`);
+      });
+      return statePromise;
     }
 
     const sets = this.applyResultToSets(match, result);

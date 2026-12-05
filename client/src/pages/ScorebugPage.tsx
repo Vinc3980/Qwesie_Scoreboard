@@ -90,7 +90,11 @@ export const ScorebugPage: React.FC = () => {
   const isPreMatch = status === 'SCHEDULED' || status === 'READY';
   const isTerminal = status === 'COMPLETED' || status === 'FINISHED' || status === 'CANCELLED';
   const showPreMatch = !!scene?.scorebug?.showPreMatch;
-  const scorebugVisible = settings.visible && !isTerminal && (!isPreMatch || showPreMatch);
+  const sceneName = String(scene?.scene || 'PLAY').toUpperCase();
+  const template = String(scene?.template || '').toUpperCase();
+  const fullScreenScenes = new Set(['SET_BREAK', 'TIMEOUT', 'MATCH_STATS', 'LINEUPS', 'HEAD_TO_HEAD', 'PLAYER_SPOTLIGHT', 'MATCH_MOMENTUM', 'FINAL', 'BREAK_SLATE']);
+  const hiddenByGraphic = !!(template && template !== 'PLAYER_ACTION') || (sceneName !== 'PLAY' && fullScreenScenes.has(sceneName));
+  const scorebugVisible = settings.visible && !isTerminal && (!isPreMatch || showPreMatch) && !hiddenByGraphic;
   const debugChip = (
     <ConnectionGuard
       debug={debug}

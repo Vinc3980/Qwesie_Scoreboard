@@ -17,27 +17,38 @@ import { matchStateStore, PendingOp } from '../stores/matchStateStore.js';
 
 const tails = new Map<string, Promise<unknown>>();
 
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    p.then((v) => { window.clearTimeout(t); resolve(v); }, (e) => { window.clearTimeout(t); reject(e); });
+  });
+}
+
 async function dispatch(matchId: string, op: PendingOp): Promise<MutationResult<MatchState>> {
-  switch (op.kind) {
-    case 'point':
-      return matchApi.point({ team: op.team!, delta: op.delta ?? 1, clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
-    case 'action':
-      return matchApi.action({ team: op.team!, action: op.action!, playerId: op.playerId, assistPlayerId: op.assistPlayerId, clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
-    case 'timeout':
-      return matchApi.timeout({ team: op.team!, clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
-    case 'sub':
-      return matchApi.substitution({ team: op.team!, ...(op.payload || {}), clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
-    case 'undo':
-      return matchApi.undo(matchId, op.clientEventId);
-    case 'startSet':
-      return matchApi.startSet(matchId, { ...(op.payload || {}), clientEventId: op.clientEventId } as any);
-    case 'endSet':
-      return matchApi.endSet(matchId, { ...(op.payload || {}), clientEventId: op.clientEventId } as any);
-    case 'status':
-      return matchApi.setStatus(op.status as any, matchId);
-    default:
-      throw new Error(`Unsupported op: ${op.kind}`);
-  }
+  const run = (): Promise<MutationResult<MatchState>> => {
+    switch (op.kind) {
+      case 'point':
+        return matchApi.point({ team: op.team!, delta: op.delta ?? 1, clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
+      case 'action':
+        return matchApi.action({ team: op.team!, action: op.action!, playerId: op.playerId, assistPlayerId: op.assistPlayerId, clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
+      case 'timeout':
+        return matchApi.timeout({ team: op.team!, clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
+      case 'sub':
+        return matchApi.substitution({ team: op.team!, ...(op.payload || {}), clientEventId: op.clientEventId, clientSeq: op.clientSeq } as any, matchId);
+      case 'undo':
+        return matchApi.undo(matchId, op.clientEventId);
+      case 'startSet':
+        return matchApi.startSet(matchId, { ...(op.payload || {}), clientEventId: op.clientEventId } as any);
+      case 'endSet':
+        return matchApi.endSet(matchId, { ...(op.payload || {}), clientEventId: op.clientEventId } as any);
+      case 'status':
+        return matchApi.setStatus(op.status as any, matchId);
+      default:
+        return Promise.reject(new Error(`Unsupported op: ${op.kind}`));
+    }
+  };
+  // Prevent permanent "syncing N" when a request hangs (sleeping tab/proxy stall).
+  return withTimeout(run(), 15000, `Match op ${op.kind}`);
 }
 
 /** Enqueue an op for optimistic display and send it in FIFO order. */

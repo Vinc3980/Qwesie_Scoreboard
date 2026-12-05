@@ -1,12 +1,13 @@
-﻿export function normalizeCourt(name: string | null | undefined): string {
-  const raw = String(name ?? '').trim().toLowerCase();
-  if (!raw) return '';
-  // Strip a leading "court" token (e.g. "court 1", "court-1")
-  const stripped = raw.replace(/^court\b[\s-]*/i, '');
-  // Collapse spaces and hyphens for a stable comparison key
-  return stripped.replace(/[\s-]+/g, '');
+﻿import { courtKey } from '@qwesie/shared';
+
+export function normalizeCourt(name: string | null | undefined): string {
+  // Shared key: ignores case, "court" prefix, slashes, spaces, hyphens, punctuation.
+  // This makes "3/TAMALE", "3-tamale", "3%2FTAMALE" (decoded) resolve to the same court.
+  return courtKey(name);
 }
 
 export function courtsMatch(a: string | null | undefined, b: string | null | undefined): boolean {
-  return normalizeCourt(a) === normalizeCourt(b);
+  const ka = normalizeCourt(a);
+  const kb = normalizeCourt(b);
+  return !!ka && ka === kb;
 }

@@ -68,6 +68,8 @@ export default [
     },
     rules: {
       'no-restricted-imports': ['error', { paths: restrictedPaths }],
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
     },
   },
   {

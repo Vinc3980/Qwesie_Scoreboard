@@ -383,10 +383,17 @@ export const LiveControlPage: React.FC = () => {
 
   useEffect(() => {
     if (!match) return;
-    const shouldBreak = match.status === 'BETWEEN_SETS' || match.flags?.setWon != null || match.flags?.pendingEnd || (scene?.scene && scene.scene !== 'PLAY' && ['SET_BREAK','TIMEOUT','BREAK_SLATE','MATCH_STATS','LINEUPS'].includes(scene.scene));
-    if (shouldBreak) setBreakView(true);
-    if (scene?.scene === 'PLAY' && match.status === 'LIVE' && !match.flags?.pendingEnd) setBreakView(false);
-  }, [scene?.scene, match?.status, match?.flags?.setWon, match?.flags?.pendingEnd]);
+    const st = String(match.status || '').toUpperCase();
+    const pendingEnd = !!match.flags?.pendingEnd;
+    // Derive break view from server state only. A LIVE in-progress set must never
+    // force the break screen (even if flags.setWon lingers from a previous set).
+    const shouldBreak = st === 'BETWEEN_SETS' || pendingEnd || ((st === 'PAUSED' || st === 'SUSPENDED') && breakView);
+    if (st === 'BETWEEN_SETS' || pendingEnd) setBreakView(true);
+    if (st === 'LIVE' && !pendingEnd) setBreakView(false);
+    // Do not auto-force for PAUSED/SUSPENDED except keeping existing choice; user can open break panel.
+    if (st === 'COMPLETED' || st === 'CANCELLED') setBreakView(true);
+    void shouldBreak;
+  }, [match?.status, match?.flags?.pendingEnd, match?.current_set]);
 
   useEffect(() => {
     if (!matchId || !setSummarySet) { setSetSummaryData(null); return; }
@@ -946,9 +953,9 @@ export const LiveControlPage: React.FC = () => {
   };
 
   if (isLoading) return (
-    <div className="h-[calc(100vh-8.5rem)] bg-background text-fg flex flex-col overflow-hidden animate-pulse p-3 space-y-3">
+    <div className="min-h-[50vh] xl:h-[calc(100vh-8.5rem)] bg-background text-fg flex flex-col xl:overflow-hidden animate-pulse p-3 space-y-3">
       <div className="h-10 w-full max-w-md bg-surface rounded-xl border border-border" />
-      <div className="flex-1 grid grid-cols-3 gap-3"><div className="bg-surface border border-border rounded-xl" /><div className="bg-surface border border-border rounded-xl" /><div className="bg-surface border border-border rounded-xl" /></div>
+      <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-3"><div className="bg-surface border border-border rounded-xl min-h-[120px]" /><div className="bg-surface border border-border rounded-xl min-h-[120px]" /><div className="bg-surface border border-border rounded-xl min-h-[120px]" /></div>
     </div>
   );
   if (isError || !match) return (
@@ -1031,7 +1038,7 @@ export const LiveControlPage: React.FC = () => {
           <span>Subs {subsUsed}/{subsPerSet}</span>
           <span className="ml-auto flex items-center gap-0.5">{Array.from({length:pipsTotal}).map((_,i)=><span key={i} className={cn('inline-block w-2.5 h-2.5 rounded-full', i < pipsLeft ? (side==='A'?'bg-teamA':'bg-teamB') : 'bg-border')} />)}</span>
         </div>
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
           {ACTIONS.map(a => {
             const scoring = ['KILL','ACE','BLOCK'].includes(a);
             return (
@@ -1110,12 +1117,22 @@ export const LiveControlPage: React.FC = () => {
               <div className="text-4xl font-black tabular-nums text-fg"><CountdownText endsAt={scene?.timerEndsAt} /></div>
               <div className="text-2xl font-black"><span className="text-info">{A.sets}</span><span className="text-fg-subtle"> - </span><span className="text-teamB">{B.sets}</span></div>
               <div className="text-sm text-fg-muted">Set summary: {setSummary}</div>
-              <div className="rounded-lg border border-warning/30 bg-warning-subtle p-2 text-warning text-sm mt-2">Next: <b>Set {match.current_set}</b>. Confirm lineups then start.</div>
+              <div className="rounded-lg border border-warning/30 bg-warning-subtle p-2 text-warning text-sm mt-2">
+                {match.status === 'BETWEEN_SETS' || match.status === 'READY' || match.status === 'SCHEDULED'
+                  ? <>Next: <b>Set {match.current_set}</b>. Confirm lineups then start.</>
+                  : match.status === 'LIVE'
+                    ? <>Set {match.current_set} is in progress. Use "Resume scoring" to return.</>
+                    : <>Match is {String(match.status || '').toLowerCase()}.</>}
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" onClick={onStartSet}><Play className="w-4 h-4" />Start set {match.current_set}</Button>
-              <Button variant="secondary" onClick={onResumeMatch}><Play className="w-4 h-4" />Resume match</Button>
-              <Button variant="outline" onClick={()=>setBreakView(false)}>Back to scoring</Button>
+              {(match.status === 'BETWEEN_SETS' || match.status === 'READY' || match.status === 'SCHEDULED') && (
+                <Button variant="primary" onClick={onStartSet}><Play className="w-4 h-4" />Start set {match.current_set}</Button>
+              )}
+              {(match.status === 'PAUSED' || match.status === 'SUSPENDED') && (
+                <Button variant="secondary" onClick={onResumeMatch}><Play className="w-4 h-4" />Resume match</Button>
+              )}
+              <Button variant="outline" onClick={()=>setBreakView(false)}>{match.status === 'LIVE' ? 'Resume scoring' : 'Open scoring'}</Button>
             </div>
           </div>
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">{renderPicker('A')}{renderPicker('B')}</div>
@@ -1277,7 +1294,7 @@ export const LiveControlPage: React.FC = () => {
   const renderScoreTab = () => (
     <div className="flex-1 min-h-0 flex flex-col">
       {renderFlowBar()}
-      {matchAlerts.length > 0 && (
+      {matchAlerts.length > 0 && !breakView && match.status === 'LIVE' && (
         <div className="mx-2 mt-1 space-y-1">
           {matchAlerts.map((a: any, i: number) => (
             <div key={i} className="rounded-lg border border-warning/40 bg-warning-subtle text-warning px-3 py-2 text-xs flex items-center justify-between gap-2">

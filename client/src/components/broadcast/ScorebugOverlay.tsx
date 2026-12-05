@@ -426,40 +426,18 @@ const ScorebugOverlayInner: React.FC<{
   forceShow?: boolean;
   brand?: any;
 }> = ({ match: m, settings, status, scoreFlash, banner, timerEndsAt, forceShow, brand }) => {
-  if (!m) return null;
+  // Hooks must run unconditionally (no early returns before hooks).
   const theme = useMemo(() => resolveTheme(settings), [settings]);
-  const st = String(status || m.status || '').toUpperCase();
+
+  const A = m?.teams?.A || {}; const B = m?.teams?.B || {};
+  const variant = theme.layout.variant || settings.variant || 'classic';
+  const st = String(status || m?.status || '').toUpperCase();
   const isPreMatch = st === 'SCHEDULED' || st === 'READY';
   const isTerminal = st === 'COMPLETED' || st === 'FINISHED' || st === 'CANCELLED';
   const showPreMatch = settings.showPreMatch ?? (theme as any).content?.showPreMatch ?? true;
-  const shouldShow = forceShow ? settings.visible : (settings.visible && !isTerminal && (!isPreMatch || !!showPreMatch));
-  if (!shouldShow) return null;
-  if (theme.layout.variant === 'stacked') {
-    return <StackedScorebug m={m} theme={theme} settings={settings} status={status} scoreFlash={scoreFlash} banner={banner} timerEndsAt={timerEndsAt} brand={brand} />;
-  }
-  if (theme.layout.variant === 'mini') return <MiniVariant m={m} theme={theme} settings={settings} scoreFlash={scoreFlash ?? null} banner={banner} />;
-  if (theme.layout.variant === 'pill') return <PillVariant m={m} theme={theme} settings={settings} banner={banner} />;
-  if (theme.layout.variant === 'set-table') return <SetTableVariant m={m} theme={theme} settings={settings} banner={banner} />;
-  if (theme.layout.variant === 'bottom-bar') return <BarVariant m={m} theme={theme} settings={settings} top={false} scoreFlash={scoreFlash ?? null} banner={banner} />;
-  if (theme.layout.variant === 'top-bar') return <BarVariant m={m} theme={theme} settings={settings} top={true} scoreFlash={scoreFlash ?? null} banner={banner} />;
-  if (theme.layout.variant === 'side-panel') return <SidePanelVariant m={m} theme={theme} settings={settings} scoreFlash={scoreFlash ?? null} banner={banner} />;
+  const shouldShow = !m ? false : (forceShow ? settings.visible : (settings.visible && !isTerminal && (!isPreMatch || !!showPreMatch)));
 
-  const A = m.teams?.A || {}; const B = m.teams?.B || {};
-  const variant = theme.layout.variant || settings.variant || 'classic';
-  const nameDisplay = theme.content.nameDisplay || 'auto';
-  const nameAraw = (nameDisplay === 'full' || (nameDisplay === 'auto' && variant === 'wide')) ? (asText(A.name) || asText(A.shortName) || 'A') : (asText(A.shortName) || asText(A.name) || 'A');
-  const nameBraw = (nameDisplay === 'full' || (nameDisplay === 'auto' && variant === 'wide')) ? (asText(B.name) || asText(B.shortName) || 'B') : (asText(B.shortName) || asText(B.name) || 'B');
-  const nameA = formatName(nameAraw, theme.typography.case);
-  const nameB = formatName(nameBraw, theme.typography.case);
-
-  const matchTournament = asText((m as any).tournamentShortName) || asText(m.tournament) || '';
-  const showLogos = settings.showLogos ?? theme.content.showLogos;
-  const showTournament = settings.showTournament ?? theme.content.showTournament;
-  const tournament = showTournament ? (asText(settings.tournamentLabel) || asText(theme.content.tournamentLabel) || matchTournament) : '';
-  const showSetHistory = settings.showSetHistory ?? theme.content.showSetHistory;
-  const showPips = variant !== 'compact' && theme.content.showTimeoutPips;
-  const showServe = theme.content.showServeIndicator;
-
+  const matchTournament = asText((m as any)?.tournamentShortName) || asText(m?.tournament) || '';
   const rawScale = clamp(Number(theme.layout.scale ?? settings.scale ?? 1) || 1, 0.5, 2);
   const anchor = theme.layout.anchor || settings.position || 'top-left';
   const safe = 48;
@@ -485,8 +463,6 @@ const ScorebugOverlayInner: React.FC<{
   let nameMaxW = clamp(Math.round(Number(sizing.nameWidth ?? (variant === 'compact' ? 170 : variant === 'wide' ? 320 : 200)) || 200), 80, 420);
   let teamBlockW = clamp(Math.round(Number(sizing.teamBlockWidth ?? (variant === 'compact' ? 370 : variant === 'wide' ? 500 : 400)) || 400), 160, 700);
   const logoSize = clamp(Math.round(Number(sizing.logoSize ?? 40) || 40), 20, 96);
-
-  const baseWidth = () => (logoBlockW) + teamBlockW * 2 + setBadgeW + ((theme.content.sponsorLogoUrl && theme.content.sponsorSlot !== 'none') ? 90 : 0) + ((theme.content.sponsorLogoUrl && theme.content.sponsorSlot !== 'none' && theme.content.sponsorSlot !== 'left' ? 0 : 0));
 
   const computeBaseWidth = () => (logoBlockW) + teamBlockW * 2 + setBadgeW + ((theme.content.sponsorLogoUrl && theme.content.sponsorSlot !== 'none') ? 90 : 0);
   const collapse = () => {
@@ -526,8 +502,32 @@ const ScorebugOverlayInner: React.FC<{
   const displayNameBraw = (effNameDisplay === 'full' || (effNameDisplay === 'auto' && variant === 'wide')) ? (asText(B.name) || asText(B.shortName) || 'B') : (asText(B.shortName) || asText(B.name) || 'B');
   const displayNameA = formatName(displayNameAraw, theme.typography.case);
   const displayNameB = formatName(displayNameBraw, theme.typography.case);
+  // Call hooks unconditionally (before any early return) to satisfy rules-of-hooks.
   const nameFontA = useFitText(displayNameA, { max: nameMaxFont, min: nameMinFont, boxWidth: nameMaxW, weight: theme.typography.weight, family: theme.typography.fontFamily, letterSpacingEm: theme.typography.letterSpacing });
   const nameFontB = useFitText(displayNameB, { max: nameMaxFont, min: nameMinFont, boxWidth: nameMaxW, weight: theme.typography.weight, family: theme.typography.fontFamily, letterSpacingEm: theme.typography.letterSpacing });
+
+  const nameDisplay = effNameDisplay;
+  const nameA = displayNameA;
+  const nameB = displayNameB;
+  const showLogos = effShowLogos;
+  const showTournament = effShowTournament;
+  const showSetHistory = effShowSetHistory;
+  const showPips = effShowPips;
+  const showServe = theme.content.showServeIndicator;
+  const tournament = effShowTournament ? (asText(settings.tournamentLabel) || asText(theme.content.tournamentLabel) || matchTournament) : '';
+
+  if (!m) return null;
+  if (!shouldShow) return null;
+  if (theme.layout.variant === 'stacked') {
+    return <StackedScorebug m={m} theme={theme} settings={settings} status={status} scoreFlash={scoreFlash} banner={banner} timerEndsAt={timerEndsAt} brand={brand} />;
+  }
+  if (theme.layout.variant === 'mini') return <MiniVariant m={m} theme={theme} settings={settings} scoreFlash={scoreFlash ?? null} banner={banner} />;
+  if (theme.layout.variant === 'pill') return <PillVariant m={m} theme={theme} settings={settings} banner={banner} />;
+  if (theme.layout.variant === 'set-table') return <SetTableVariant m={m} theme={theme} settings={settings} banner={banner} />;
+  if (theme.layout.variant === 'bottom-bar') return <BarVariant m={m} theme={theme} settings={settings} top={false} scoreFlash={scoreFlash ?? null} banner={banner} />;
+  if (theme.layout.variant === 'top-bar') return <BarVariant m={m} theme={theme} settings={settings} top={true} scoreFlash={scoreFlash ?? null} banner={banner} />;
+  if (theme.layout.variant === 'side-panel') return <SidePanelVariant m={m} theme={theme} settings={settings} scoreFlash={scoreFlash ?? null} banner={banner} />;
+
   const completedSets = (m.setHistory || []).filter((s: any) => s && (s.scoreA > 0 || s.scoreB > 0 || s.winner != null || s.number < (m.current_set || 1)));
   const showSetRow = (variant === 'wide' || effShowSetHistory) && completedSets.length > 0;
   const setLabel = m.current_set != null ? `SET ${m.current_set}` : '';

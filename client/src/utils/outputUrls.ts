@@ -1,4 +1,5 @@
 import { systemApi } from '../services/api.js';
+import { courtSlug } from '@qwesie/shared';
 
 const IFACE_KEY = 'qwesie.output.lanInterface';
 
@@ -101,8 +102,10 @@ export async function resolveOutputBaseUrl(opts?: { preferredLan?: string | null
 }
 
 export function buildCourtOutputUrl(baseUrl: string, court: string, kind: OutputKind) {
-  const c = encodeURIComponent(String(court || '1'));
-  return `${baseUrl}/out/court/${c}/${kind}`;
+  // Use a URL-safe slug so names like "3/TAMALE" never produce encoded slashes
+  // that proxies (Render/CDNs) may decode into path separators.
+  const slug = courtSlug(String(court || '1')) || encodeURIComponent(String(court || '1'));
+  return `${baseUrl}/out/court/${slug}/${kind}`;
 }
 
 export const OBS_SETTINGS = {

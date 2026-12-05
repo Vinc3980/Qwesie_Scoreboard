@@ -13,6 +13,7 @@ import {
   MatchReadiness,
   SystemInfo,
   MatchRosterEntryInput,
+  courtSlug,
 } from '@qwesie/shared';
 import { formatApiError, getApiIssues } from '../utils/apiErrors.js';
 
@@ -398,8 +399,8 @@ export const lineupApi = {
 
 export const systemApi = {
   info: async (): Promise<SystemInfo> => (await apiClient.get<ApiResponse<SystemInfo>>('/system/info')).data.data,
-  activeCourtMatch: async (court: string): Promise<{ court: string; courtKey?: string | null; matchId: string | null; status: string | null; source?: string; onAirMatchId?: string | null; match?: any }> => (await apiClient.get<ApiResponse<any>>(`/system/courts/${encodeURIComponent(court)}/active`)).data.data,
-  setActiveCourtMatch: async (court: string, matchId: string | null): Promise<any> => (await apiClient.post<ApiResponse<any>>(`/system/courts/${encodeURIComponent(court)}/active`, { matchId })).data.data,
+  activeCourtMatch: async (court: string): Promise<{ court: string; courtKey?: string | null; matchId: string | null; status: string | null; source?: string; onAirMatchId?: string | null; match?: any }> => (await apiClient.get<ApiResponse<any>>(`/system/courts/${encodeURIComponent(courtSlug(court) || court)}/active`)).data.data,
+  setActiveCourtMatch: async (court: string, matchId: string | null): Promise<any> => (await apiClient.post<ApiResponse<any>>(`/system/courts/${encodeURIComponent(courtSlug(court) || court)}/active`, { matchId })).data.data,
   getGlobalBrand: async (): Promise<any> => (await apiClient.get<ApiResponse<any>>('/system/brand/global')).data.data,
   setGlobalBrand: async (brandKit: any): Promise<any> => (await apiClient.put<ApiResponse<any>>('/system/brand/global', { brandKit })).data.data,
 };

@@ -95,7 +95,7 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
           <Button variant="outline" size="sm" onClick={() => onLoadTeam(side)}>Pre-fill from team</Button>
           <Button variant="outline" size="sm" onClick={() => onAutoNumber(side)} disabled={needsJersey === 0}><Hash className="w-4 h-4" />Auto-number</Button>
           <Button variant="outline" size="sm" onClick={() => onCopyLast(side)}><Copy className="w-4 h-4" />Copy last match</Button>
-          <Button variant="secondary" size="sm" onClick={() => onSave(side)} isLoading={saving}>Save roster</Button>
+          <Button variant="secondary" size="sm" onClick={() => onSave(side)} isLoading={saving} disabled={saving}>Save roster</Button>
         </div>
       </CardHeader>
       <div className="space-y-3">
@@ -214,6 +214,8 @@ export const MatchSetupWizardPage: React.FC = () => {
   const [step, setStep] = useState(Number.isFinite(initialStep) && initialStep >= 1 && initialStep <= 5 ? initialStep : 1);
   const [matchId, setMatchId] = useState<string | undefined>(routeMatchId);
   const [saving, setSaving] = useState(false);
+  const [savingRoster, setSavingRoster] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
+  const [savingLineup, setSavingLineup] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [teamHasNoPlayers, setTeamHasNoPlayers] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
   const [rowIssues, setRowIssues] = useState<{ A: RowIssueMap; B: RowIssueMap }>({ A: {}, B: {} });
@@ -488,6 +490,7 @@ export const MatchSetupWizardPage: React.FC = () => {
   };
 
   const saveRoster = async (side: 'A'|'B', opts?: { skipNavigate?: boolean }) => {
+    if (savingRoster[side]) return;
     const rows = side==='A'?homeRows:awayRows;
     const validation = validateRosterRows(rows, side, { forSave: true });
     setRowIssues(prev => ({ ...prev, [side]: validation.issuesByRow }));
@@ -495,6 +498,7 @@ export const MatchSetupWizardPage: React.FC = () => {
       notify.error(rosterSaveBlockMessage(rows, side));
       return;
     }
+    setSavingRoster(prev => ({ ...prev, [side]: true }));
     try {
       const wasNew = !matchId;
       const id = await ensureDraft({ navigateAfter: false });
@@ -509,6 +513,8 @@ export const MatchSetupWizardPage: React.FC = () => {
       return id;
     } catch(e:any){
       notify.error(formatApiError(e, { sideLabel: sideLabel(side) }));
+    } finally {
+      setSavingRoster(prev => ({ ...prev, [side]: false }));
     }
   };
 
@@ -560,6 +566,7 @@ export const MatchSetupWizardPage: React.FC = () => {
   const selectedRosterFor = (side:'A'|'B') => rowsFor(side).filter(r=>r.included && isValidJersey(parseJersey(r.jerseyNumber)) && (r.name || r.playerId));
 
   const saveLineup = async (side:'A'|'B') => {
+    if (savingLineup[side]) return;
     if (!matchId) return notify.error('Save draft first');
     const ids = side==='A'?homeLineup:awayLineup;
     if (ids.some(x=>!x)) return notify.error('Select all 6 positions');
@@ -575,6 +582,7 @@ export const MatchSetupWizardPage: React.FC = () => {
     if (players.some((p:any) => !p.playerId && !isValidJersey(p.jerseyNumber))) {
       return notify.error(`${sideLabel(side)} lineup: each selected player must be saved with a valid jersey number. Save roster first, then save starting six.`);
     }
+    setSavingLineup(prev => ({ ...prev, [side]: true }));
     try {
       await lineupApi.set(matchId, side, 1, { players } as any);
       const teamId = side === 'A' ? form.homeTeamId : form.awayTeamId;
@@ -586,6 +594,8 @@ export const MatchSetupWizardPage: React.FC = () => {
       qc.invalidateQueries({queryKey:['match',matchId]});
     } catch(e:any){
       notify.error(formatApiError(e, { sideLabel: sideLabel(side) }));
+    } finally {
+      setSavingLineup(prev => ({ ...prev, [side]: false }));
     }
   };
 
@@ -746,7 +756,7 @@ export const MatchSetupWizardPage: React.FC = () => {
             rows={homeRows}
             paste={pasteHome} setPaste={setPasteHome}
             quick={quickHome} setQuick={setQuickHome}
-            saving={saving}
+            saving={savingRoster.A}
             issuesByRow={rowIssues.A}
             teamHasNoPlayers={teamHasNoPlayers.A}
             teamColor={teams.find((t:any)=>t.id===form.homeTeamId)?.primaryColor}
@@ -768,7 +778,7 @@ export const MatchSetupWizardPage: React.FC = () => {
             rows={awayRows}
             paste={pasteAway} setPaste={setPasteAway}
             quick={quickAway} setQuick={setQuickAway}
-            saving={saving}
+            saving={savingRoster.B}
             issuesByRow={rowIssues.B}
             teamHasNoPlayers={teamHasNoPlayers.B}
             teamColor={teams.find((t:any)=>t.id===form.awayTeamId)?.primaryColor}
@@ -818,7 +828,7 @@ export const MatchSetupWizardPage: React.FC = () => {
                     <Button variant="outline" size="sm" onClick={() => sameAsLastSet(side)}>Same as last set</Button>
                     <Button variant="outline" size="sm" onClick={() => copySavedLineup(side)}>Copy saved lineup</Button>
                     {side === 'A' && <Button variant="outline" size="sm" onClick={swapAB}>Swap A/B</Button>}
-                    <Button variant="secondary" size="sm" onClick={() => saveLineup(side)}>Save lineup</Button>
+                    <Button variant="secondary" size="sm" onClick={() => saveLineup(side)} isLoading={savingLineup[side]} disabled={savingLineup[side]}>Save lineup</Button>
                   </div>
                 </CardHeader>
                 <CourtDiagram

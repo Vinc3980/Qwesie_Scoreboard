@@ -61,6 +61,11 @@ function useCountUp(value: number, duration = 700) {
   return v;
 }
 
+const CountUpValue: React.FC<{ value: number; duration?: number }> = ({ value, duration = 700 }) => {
+  const n = useCountUp(Number(value), duration);
+  return <>{n}</>;
+};
+
 function useCountdown(endsAt?: string | null) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -464,7 +469,7 @@ export const PlayerSpotlightScene: React.FC<{ match: AnyMatch }> = ({ match }) =
         <div style={{ display: 'grid', alignContent: 'start', gap: 16 }}>
           <Fade delay={0.12}><div style={{ fontSize: 30, color: 'var(--broadcast-muted)', letterSpacing: '0.18em' }}>KEY PERFORMANCE</div></Fade>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
-            {statItems.map(([k,v], i) => <Fade key={String(k)} delay={0.16 + i * 0.05}><div style={{ padding: 18, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}><div style={{ fontSize: 26, color: 'var(--broadcast-muted)', letterSpacing: '0.14em', textTransform: 'uppercase' }}>{k}</div><div style={{ fontSize: 80, fontWeight: 800, lineHeight: 1 }} className="tabular-score">{useCountUp(Number(v))}</div></div></Fade>)}
+            {statItems.map(([k,v], i) => <Fade key={String(k)} delay={0.16 + i * 0.05}><div style={{ padding: 18, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}><div style={{ fontSize: 26, color: 'var(--broadcast-muted)', letterSpacing: '0.14em', textTransform: 'uppercase' }}>{k}</div><div style={{ fontSize: 80, fontWeight: 800, lineHeight: 1 }} className="tabular-score"><CountUpValue value={Number(v)} /></div></div></Fade>)}
           </div>
         </div>
       </div>
@@ -627,7 +632,7 @@ export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
     const color = s === 'A' ? 'var(--team-a)' : 'var(--team-b)';
     const tcolor = s === 'A' ? 'var(--team-a-text)' : 'var(--team-b-text)';
     const name = asText(t.name) || s;
-    const roster = getPlayers(t).slice(0, 8);
+    const roster = getPlayers(t);
     return (
       <Fade delay={delay}>
         <div style={{ height: '100%', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', flexDirection: 'column' }}>
@@ -1109,7 +1114,8 @@ export const TeamRosterGrid: React.FC<{ match: AnyMatch; scene?: AnyScene; paylo
 
 export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
   const p = { ...(scene?.payload || {}), ...(payload || {}) };
-  const side = (p.team === 'B' ? 'B' : 'A') as 'A' | 'B';
+  const sideRaw = String(p.side || p.team || 'A').toUpperCase();
+  const side = (sideRaw === 'B' || sideRaw === 'AWAY' ? 'B' : 'A') as 'A' | 'B';
   const team = match?.teams?.[side] || {};
   const setNumber = Math.max(1, Number(p.setNumber) || Number(match?.current_set) || 1);
   const courtStyle = asCourtStyle(p.courtStyle);
@@ -1127,6 +1133,7 @@ export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; pay
   const headerAccent = readableAccentOnDark(accentHex, 4.5);
 
   const slots = useMemo(() => startingSixLineup(team, setNumber), [team, setNumber]);
+  const filledCount = slots.filter((s) => s?.player && ((s.player as any).name || (s.player as any).jerseyNumber != null || (s.player as any).id || (s.player as any).playerId)).length;
   const roster = useMemo(() => teamRoster(match, side), [match, side]);
   const liberos = useMemo(() => {
     if (p.showLibero === false) return [];
@@ -1318,6 +1325,11 @@ export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; pay
             </div>
           ) : null}
         </motion.div>
+      ) : null}
+      {filledCount < 6 ? (
+        <div style={{ position: 'absolute', left: 96, bottom: 24, zIndex: 30, background: 'rgba(180,83,9,0.94)', color: '#fff', padding: '10px 16px', fontSize: 22, fontWeight: 800, letterSpacing: '0.02em', borderRadius: 4 }}>
+          Starting six not fully set for Set {setNumber} ({filledCount}/6). Set lineup in Match Setup.
+        </div>
       ) : null}
     </div>
   );

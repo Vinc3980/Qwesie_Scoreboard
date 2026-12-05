@@ -185,6 +185,7 @@ export const appRoutes: RouteObject[] = [
           { path: 'broadcast/:matchId/graphic/:templateSlug', element: <BroadcastGraphicsPage /> },
           { path: 'dev/broadcast-kit', element: <BroadcastKitPage /> },
           { path: 'dev/identity', element: <IdentityPage /> },
+          { path: 'out/court/*', element: <CourtOutputPage /> },
           { path: 'out/court/:court', element: <CourtOutputPage /> },
           { path: 'out/court/:court/:mode', element: <CourtOutputPage /> },
           { path: 'p/:competitionId/standings', element: <PublicStandingsPage /> },

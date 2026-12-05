@@ -341,13 +341,41 @@ function DemoOutput({ court, mode }: { court: string; mode: 'scorebug' | 'graphi
   );
 }
 
+function parseCourtParams(params: Record<string, string | undefined>) {
+  const rawMode = String(params.mode || '').toLowerCase();
+  const rawCourt = params.court ?? '1';
+  const splat = params['*'];
+  // Splat route: /out/court/*  => "*": "3-tamale/graphics" or "3/TAMALE/graphics"
+  const source = splat || rawCourt;
+  const parts = String(source).split('/').filter(Boolean);
+  const modes = new Set(['scorebug', 'graphics', 'all', 'test']);
+  let mode = modes.has(rawMode) ? rawMode : '';
+  let courtParts = parts;
+
+  if (!mode && parts.length > 1 && modes.has(parts[parts.length - 1].toLowerCase())) {
+    mode = parts[parts.length - 1].toLowerCase();
+    courtParts = parts.slice(0, -1);
+  } else if (!mode && modes.has(rawMode)) {
+    mode = rawMode;
+  }
+
+  // Legacy encoded slash may arrive as %2F in param or as split segments.
+  let court = courtParts.join('/');
+  try { court = decodeURIComponent(court); } catch { /* keep as-is */ }
+  court = court.trim() || '1';
+
+  const normalizedMode = (mode === 'graphics' || mode === 'all' || mode === 'test') ? mode : 'scorebug';
+  return { court, mode: normalizedMode, isDemo: mode === 'test' };
+}
+
 export const CourtOutputPage: React.FC = () => {
-  const { court = '1', mode = 'scorebug' } = useParams();
+  const params = useParams();
   const [search] = useSearchParams();
-  const isDemo = search.get('demo') === '1' || mode === 'test';
-  const m = (mode === 'graphics' || mode === 'all' || mode === 'test') ? mode : 'scorebug';
-  if (isDemo) return <DemoOutput court={court} mode={m as any} />;
-  return <ResolvedOutput court={court} mode={m as any} />;
+  const parsed = parseCourtParams(params as Record<string, string | undefined>);
+  const isDemo = search.get('demo') === '1' || parsed.isDemo;
+  const m = (parsed.mode === 'graphics' || parsed.mode === 'all' || parsed.mode === 'test') ? parsed.mode : 'scorebug';
+  if (isDemo) return <DemoOutput court={parsed.court} mode={m as any} />;
+  return <ResolvedOutput court={parsed.court} mode={m as any} />;
 };
 
 export default CourtOutputPage;

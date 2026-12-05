@@ -1,4 +1,7 @@
 import { prisma } from '../config/database.js';
+import { resolveStoredUrl } from '../storage/index.js';
+
+const resolveLogo = (t: any) => resolveStoredUrl(t?.logoKey) || resolveStoredUrl(t?.logoThumbKey) || resolveStoredUrl(t?.logoUrl) || t?.logoUrl || null;
 
 export type TieBreakKey = 'points' | 'wins' | 'setRatio' | 'pointRatio' | 'headToHead';
 export type ScorelinePoints = { win: number; loss: number };
@@ -142,6 +145,7 @@ export function computeStandings(matches: MatchForStandings[], ruleRaw: any, con
   const rule = normalizePointsRule(ruleRaw);
   const cfg = normalizeStandingsConfig(configRaw);
   const teamMap = new Map<string, StandingRow & { _id: string }>();
+  const resolveLogo = (t: any) => resolveStoredUrl(t?.logoKey) || resolveStoredUrl(t?.logoThumbKey) || resolveStoredUrl(t?.logoUrl) || t?.logoUrl || null;
   const ensure = (id: string, name: string, shortName: string|null, logoUrl: string|null) => {
     if (!teamMap.has(id)) teamMap.set(id, { _id: id, rank: 0, teamId: id, teamName: name, shortName, logoUrl, played: 0, won: 0, lost: 0, setsFor: 0, setsAgainst: 0, setRatio: null, pointsFor: 0, pointsAgainst: 0, pointRatio: null, matchPoints: 0, form: [] });
     const r = teamMap.get(id)!;
@@ -156,8 +160,8 @@ export function computeStandings(matches: MatchForStandings[], ruleRaw: any, con
   for (const m of completed) {
     const homeId = m.homeTeamId || `name:${m.homeTeamName}`
     const awayId = m.awayTeamId || `name:${m.awayTeamName}`
-    const h = ensure(homeId, m.homeTeam?.name || m.homeTeamName, m.homeTeam?.shortName || null, m.homeTeam?.logoUrl || null);
-    const a = ensure(awayId, m.awayTeam?.name || m.awayTeamName, m.awayTeam?.shortName || null, m.awayTeam?.logoUrl || null);
+    const h = ensure(homeId, m.homeTeam?.name || m.homeTeamName, m.homeTeam?.shortName || null, resolveLogo(m.homeTeam));
+    const a = ensure(awayId, m.awayTeam?.name || m.awayTeamName, m.awayTeam?.shortName || null, resolveLogo(m.awayTeam));
     const hs = matchPointsForSide(m, 'HOME', rule);
     const as = matchPointsForSide(m, 'AWAY', rule);
     for (const [row, s] of [[h,hs],[a,as]] as const) {
@@ -278,8 +282,8 @@ export async function getCompetitionStandings(competitionId: string, opts: { div
     where,
     select: {
       id:true,status:true,homeTeamId:true,awayTeamId:true,homeTeamName:true,awayTeamName:true,setsWonHome:true,setsWonAway:true,winnerSide:true,forfeitWinnerSide:true,scheduledAt:true,division:true,divisionId:true,group:true,
-      homeTeam:{select:{id:true,name:true,shortName:true,logoUrl:true}},
-      awayTeam:{select:{id:true,name:true,shortName:true,logoUrl:true}},
+      homeTeam:{select:{id:true,name:true,shortName:true,logoUrl:true,logoKey:true,logoThumbKey:true}},
+      awayTeam:{select:{id:true,name:true,shortName:true,logoUrl:true,logoKey:true,logoThumbKey:true}},
       sets:{select:{homePoints:true,awayPoints:true,winnerSide:true,status:true}},
     },
     orderBy: [{ scheduledAt: 'asc' }, { createdAt: 'asc' }],
@@ -294,14 +298,14 @@ export async function getCompetitionStandings(competitionId: string, opts: { div
   // If no division filter, include all enrolled teams in competition.
   const enrolled = await (prisma as any).competitionTeam.findMany({
     where: enrollWhere,
-    include: { team: { select: { id: true, name: true, shortName: true, logoUrl: true } } },
+    include: { team: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true } } },
   }).catch(() => []);
   const byTeamId = new Map(rows.map((r: any) => [r.teamId, r]));
   for (const e of enrolled) {
     const t = e.team;
     if (!t?.id) continue;
     if (!byTeamId.has(t.id)) {
-      rows.push({ rank: 0, teamId: t.id, teamName: t.name, shortName: t.shortName || null, logoUrl: t.logoUrl || null, played: 0, won: 0, lost: 0, setsFor: 0, setsAgainst: 0, setRatio: null, pointsFor: 0, pointsAgainst: 0, pointRatio: null, matchPoints: 0, form: [] });
+      rows.push({ rank: 0, teamId: t.id, teamName: t.name, shortName: t.shortName || null, logoUrl: resolveLogo(t), played: 0, won: 0, lost: 0, setsFor: 0, setsAgainst: 0, setRatio: null, pointsFor: 0, pointsAgainst: 0, pointRatio: null, matchPoints: 0, form: [] });
       byTeamId.set(t.id, rows[rows.length - 1]);
     }
   }

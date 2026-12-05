@@ -330,8 +330,8 @@ export const RootLayout: React.FC = () => {
         </header>
 
         <MotionConfig reducedMotion="user">
-          <main className="flex-1 px-4 md:px-6 lg:px-8 py-5 bg-background">
-            <div className="mx-auto w-full max-w-[1500px]">
+          <main className="flex-1 min-w-0 px-4 md:px-6 lg:px-8 py-5 bg-background overflow-x-hidden">
+            <div className="mx-auto w-full max-w-[1500px] min-w-0">
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={location.pathname}

@@ -1,6 +1,20 @@
 export type Cue = { template: string | null; payload?: Record<string, any>; duration?: number | null; autoReturn?: boolean };
 export type CueDef = { id: string; group: 'Match'|'Intro'|'League'|'Team & player'|'Brand'; label: string; key?: string; cue: Cue | ((ctx: any) => Cue); disabledReason?: (ctx: any) => string | null; keywords?: string };
 
+function startingSixDisabledReason(ctx: any, side: 'A' | 'B') {
+  const team = ctx?.match?.teams?.[side];
+  const setNumber = Number(ctx?.setNumber || ctx?.match?.current_set || 1);
+  const setLineups = Array.isArray(team?.setLineups) ? team.setLineups : [];
+  const entry = setLineups.find((s: any) => Number(s?.setNumber) === setNumber);
+  const slots = Array.isArray(entry?.slots) ? entry.slots.filter((p: any) => p?.id || p?.playerId || p?.name || p?.jerseyNumber != null) : [];
+  if (slots.length >= 6) return null;
+  // fallback: live lineup
+  const live = Array.isArray(team?.lineup) ? team.lineup.filter((p: any) => p?.id || p?.playerId || p?.name || p?.jerseyNumber != null) : [];
+  if (live.length >= 6) return null;
+  const teamLabel = side === 'A' ? 'Home' : 'Away';
+  return `${teamLabel} starting six not set for Set ${setNumber} [Set lineup]`;
+}
+
 export const CUE_BOARD: CueDef[] = [
   { id:'play', group:'Match', label:'PLAY', key:'1', cue:{ template:null, payload:{}, duration:null, autoReturn:false } },
   { id:'stats', group:'Match', label:'STATS', key:'2', cue:{ template:'MATCH_STATISTICS', payload:{}, duration:null, autoReturn:false } },
@@ -9,9 +23,13 @@ export const CUE_BOARD: CueDef[] = [
   { id:'spotlight', group:'Match', label:'SPOTLIGHT', key:'5', cue:{ template:'PLAYER_SPOTLIGHT', payload:{}, duration:null, autoReturn:false } },
   { id:'final', group:'Match', label:'FINAL', key:'6', cue:{ template:'FINAL_MATCH_RESULT', payload:{}, duration:null, autoReturn:false } },
   { id:'slate', group:'Match', label:'SLATE', key:'7', cue:{ template:'MATCH_INTRO', payload:{}, duration:null, autoReturn:false } },
-  { id:'match-intro', group:'Intro', label:'Match intro', cue:{ template:'MATCH_INTRO', payload:{}, duration:null, autoReturn:false } },
-  { id:'team-squad', group:'Intro', label:'Team squad', cue:(ctx)=>({ template:'TEAM_SQUAD_PROFILES', payload:{ team: ctx.team || 'A' }, duration:null, autoReturn:false }) },
-  { id:'starting-six', group:'Intro', label:'Starting six', cue:(ctx)=>({ template:'STARTING_SIX_COURT', payload:{ team: ctx.team || 'A' }, duration:null, autoReturn:false }) },
+  { id:'match-intro', group:'Intro', label:'Match intro (both teams)', cue:{ template:'TEAM_INTRO', payload:{ side: 'BOTH' }, duration:null, autoReturn:false } },
+  { id:'home-squad', group:'Intro', label:'Home squad', cue:(ctx)=>({ template:'TEAM_ROSTER_GRID', payload:{ team: 'A', setNumber: ctx?.match?.current_set || 1 }, duration:null, autoReturn:false }) },
+  { id:'home-starting-six', group:'Intro', label:'Home starting six', cue:(ctx)=>({ template:'STARTING_SIX_COURT', payload:{ team: 'A', side: 'HOME', setNumber: ctx?.match?.current_set || 1 }, duration:null, autoReturn:false }), disabledReason:(ctx)=>startingSixDisabledReason(ctx,'A') },
+  { id:'away-squad', group:'Intro', label:'Away squad', cue:(ctx)=>({ template:'TEAM_ROSTER_GRID', payload:{ team: 'B', setNumber: ctx?.match?.current_set || 1 }, duration:null, autoReturn:false }) },
+  { id:'away-starting-six', group:'Intro', label:'Away starting six', cue:(ctx)=>({ template:'STARTING_SIX_COURT', payload:{ team: 'B', side: 'AWAY', setNumber: ctx?.match?.current_set || 1 }, duration:null, autoReturn:false }), disabledReason:(ctx)=>startingSixDisabledReason(ctx,'B') },
+  { id:'team-squad', group:'Intro', label:'Squad profiles (3-up)', cue:(ctx)=>({ template:'TEAM_SQUAD_PROFILES', payload:{ team: ctx.team || 'A' }, duration:null, autoReturn:false }) },
+  { id:'starting-six', group:'Intro', label:'Starting six (selected team)', cue:(ctx)=>({ template:'STARTING_SIX_COURT', payload:{ team: ctx.team || 'A', setNumber: ctx?.match?.current_set || 1 }, duration:null, autoReturn:false }) },
   { id:'leaderboard', group:'League', label:'Leaderboard', cue:(ctx)=>({ template:'LEADERBOARD', payload:{ competitionId: ctx.competitionId, divisionId: ctx.divisionId || undefined, limit: 12 }, duration:null, autoReturn:false }), disabledReason:(ctx)=>ctx.competitionId?null:'No competition on match' },
   { id:'top-scorers', group:'League', label:'Top scorers', cue:(ctx)=>({ template:'PLAYER_LEADERS', payload:{ competitionId: ctx.competitionId, divisionId: ctx.divisionId || undefined, category:'points', limit: 10 }, duration:null, autoReturn:false }), disabledReason:(ctx)=>ctx.competitionId?null:'No competition on match' },
   { id:'player-leaders', group:'League', label:'Player leaders', cue:(ctx)=>({ template:'PLAYER_LEADERS', payload:{ competitionId: ctx.competitionId, divisionId: ctx.divisionId || undefined, category: ctx.leaderCategory || 'kills', limit: 5 }, duration:null, autoReturn:false }), disabledReason:(ctx)=>ctx.competitionId?null:'No competition on match' },
