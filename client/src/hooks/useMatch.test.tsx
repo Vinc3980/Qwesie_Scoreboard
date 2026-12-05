@@ -3,7 +3,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { NotificationProvider } from '../contexts/NotificationContext.js';
+import { NotificationProvider, useNotification } from '../contexts/NotificationContext.js';
 import { matchStateStore } from '../stores/matchStateStore.js';
 import type { MatchState } from '@qwesie/shared';
 
@@ -16,6 +16,24 @@ const socket = vi.hoisted(() => ({
 }));
 
 const getMatchById = vi.hoisted(() => vi.fn());
+
+// happy-dom cannot finish framer-motion's exit animations on cleanup, which
+// surfaces as an unhandled AbortError once a toast has been shown. The hook
+// behaviour under test does not depend on the animation.
+vi.mock('framer-motion', async () => {
+  const React = await import('react');
+  const passthrough = (tag: string) => (props: any) => {
+    const rest = { ...props };
+    for (const key of ['initial', 'animate', 'exit', 'transition', 'layout', 'variants', 'whileHover', 'whileTap']) {
+      delete rest[key];
+    }
+    return React.createElement(tag, rest);
+  };
+  return {
+    motion: new Proxy({}, { get: (_target, key) => passthrough(String(key)) }),
+    AnimatePresence: ({ children }: any) => React.createElement(React.Fragment, null, children),
+  };
+});
 
 vi.mock('../services/socket.js', () => ({ getSocket: () => socket }));
 vi.mock('../services/api.js', () => ({ matchApi: { getMatchById } }));
@@ -48,6 +66,11 @@ function Host() {
   const { match } = useMatch('m1');
   renders += 1;
   return <div data-testid="state">{match ? `${match.revision}|${(match as any).server_time}` : 'loading'}</div>;
+}
+
+function ToastButton() {
+  const notify = useNotification();
+  return <button data-testid="toast" onClick={() => notify.error('boom')}>toast</button>;
 }
 
 function ui(qc: QueryClient) {
@@ -122,5 +145,32 @@ describe('useMatch', () => {
     await settle();
 
     expect(screen.getByTestId('state').textContent).toBe('2|2026-01-01T00:00:02.000Z');
+  });
+
+  it('does not re-join the match room when a notification is shown', async () => {
+    getMatchById.mockResolvedValueOnce(state(1, '2026-01-01T00:00:00.000Z'));
+    render(
+      <QueryClientProvider client={qc}>
+        <NotificationProvider>
+          <Host />
+          <ToastButton />
+        </NotificationProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('1|2026-01-01T00:00:00.000Z'));
+
+    const joins = () => socket.emit.mock.calls.filter(([event]) => event === 'match:join').length;
+    expect(joins()).toBe(1);
+
+    // A failed snapshot used to raise a toast; the toast re-rendered the
+    // provider, changed `notify`'s identity, and re-ran this effect, which
+    // emitted another join and another toast in a loop.
+    await act(async () => {
+      screen.getByTestId('toast').click();
+    });
+    await settle();
+
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(joins()).toBe(1);
   });
 });

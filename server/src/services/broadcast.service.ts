@@ -152,11 +152,44 @@ async function emitPreview(matchId: string, row: any) {
 }
 
 async function ensureRow(matchId: string) {
-  let row = await prisma.broadcastGraphicState.findFirst({ where: { matchId, graphicType: 'SCENE' as any } });
-  if (!row) {
-    row = await prisma.broadcastGraphicState.create({ data: { matchId, graphicType: 'SCENE' as any, scene: 'PLAY' as any, isVisible: true, scorebugVisible: true, scorebugVariant: 'default', scorebugPosition: 'top-left', scorebugScale: 1, lockScene: false, payload: { autoTriggers: DEFAULT_AUTO, activeTemplate: 'SCOREBUG', graphicPayload: {}, graphicStartedAt: null, previewCue: null } } as any });
+  const where = { matchId, graphicType: 'SCENE' as any };
+  let row = await prisma.broadcastGraphicState.findFirst({ where });
+  if (row) return row;
+  try {
+    row = await prisma.broadcastGraphicState.create({ data: { matchId, graphicType: 'SCENE' as any, scene: 'PLAY' as any, isVisible: true, scorebugVisible: true, scorebugVariant: 'classic', scorebugPosition: 'top-left', scorebugScale: 1, lockScene: false, payload: { autoTriggers: DEFAULT_AUTO, activeTemplate: 'SCOREBUG', graphicPayload: {}, graphicStartedAt: null, previewCue: null } } as any });
+  } catch (e: any) {
+    // Several screens (console, scorebug, studio) can join at once on a new
+    // match. The unique (matchId, graphicType) constraint means one create wins
+    // and the rest must reuse it instead of failing the whole join.
+    if (e?.code !== 'P2002') throw e;
+    row = await prisma.broadcastGraphicState.findFirst({ where });
+    if (!row) throw e;
   }
   return row;
+}
+
+const SCOREBUG_LAYOUT_VARIANTS = new Set([
+  'classic', 'compact', 'wide', 'stacked', 'mini', 'pill', 'set-table', 'bottom-bar', 'top-bar', 'side-panel',
+]);
+const SCOREBUG_LAYOUT_ANCHORS = new Set([
+  'top-left', 'top-center', 'top-right', 'middle-left', 'middle-center', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right',
+]);
+
+/**
+ * Older rows were created with `scorebugVariant: 'default'`, which is not a
+ * valid theme layout variant and made `sanitizeScorebugThemeConfig` throw. Keep
+ * reading those rows by falling back to the schema defaults instead of failing
+ * the whole scene (and, through the socket join, the whole match snapshot).
+ */
+function normalizeLegacyLayout(input: { variant?: unknown; position?: unknown; scale?: unknown }) {
+  const variant = String(input.variant || 'classic').toLowerCase();
+  const position = String(input.position || 'top-left').toLowerCase();
+  const scaleRaw = Number(input.scale);
+  return {
+    variant: SCOREBUG_LAYOUT_VARIANTS.has(variant) ? variant : 'classic',
+    position: SCOREBUG_LAYOUT_ANCHORS.has(position) ? position : 'top-left',
+    scale: Number.isFinite(scaleRaw) ? Math.min(2, Math.max(0.5, scaleRaw)) : 1,
+  };
 }
 
 export function toState(row: any, revision = 0, resolvedTheme?: any, resolvedBrand?: any): OutputSceneState {
@@ -166,12 +199,17 @@ export function toState(row: any, revision = 0, resolvedTheme?: any, resolvedBra
   const activeTemplate = payload.activeTemplate ?? null;
   const template = scene === 'PLAY' || activeTemplate === 'SCOREBUG' ? null : (activeTemplate ?? null);
   const startedAt = payload.graphicStartedAt || payload.startedAt || null;
+  const legacyLayout = normalizeLegacyLayout({
+    variant: row.scorebugVariant || sb.variant,
+    position: row.scorebugPosition || sb.position,
+    scale: row.scorebugScale ?? sb.scale,
+  });
 
   const legacySettings = {
     visible: row.scorebugVisible ?? sb.visible ?? true,
-    variant: row.scorebugVariant || sb.variant || 'classic',
-    position: row.scorebugPosition || sb.position || 'top-left',
-    scale: row.scorebugScale ?? sb.scale ?? 1,
+    variant: legacyLayout.variant,
+    position: legacyLayout.position,
+    scale: legacyLayout.scale,
     showSetHistory: sb.showSetHistory ?? false,
     showPreMatch: sb.showPreMatch ?? true,
     showLogos: sb.showLogos ?? true,

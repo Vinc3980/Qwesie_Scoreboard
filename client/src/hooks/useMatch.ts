@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { matchApi } from '../services/api.js';
 import { getSocket } from '../services/socket.js';
@@ -35,6 +35,13 @@ export function useMatch(matchId?: string) {
   const notify = useNotification();
   const socket = getSocket();
 
+  // Read the latest notifier without making the socket lifecycle depend on its
+  // identity: a new toast must never re-run the join/leave effect.
+  const notifyRef = useRef(notify);
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify]);
+
   const query = useQuery({
     queryKey: ['match', matchId || 'current'],
     queryFn: () => (matchId ? matchApi.getMatchById(matchId) : matchApi.getCurrentMatch()),
@@ -70,7 +77,7 @@ export function useMatch(matchId?: string) {
     const handlePatch = (patch: MatchStatePatch) => {
       if (patch?.id) matchStateStore.ingestPatch(patch.id, patch);
     };
-    const handleError = (data: { message: string }) => notify.error(data.message);
+    const handleError = (data: { message: string }) => notifyRef.current.error(data.message);
 
     socket.on(SOCKET_EVENTS.MATCH_STATE, handleState);
     socket.on(SOCKET_EVENTS.MATCH_STATE_PATCH as any, handlePatch);
@@ -81,7 +88,7 @@ export function useMatch(matchId?: string) {
       socket.off(SOCKET_EVENTS.MATCH_STATE_PATCH as any, handlePatch);
       socket.off(SOCKET_EVENTS.MATCH_ERROR, handleError);
     };
-  }, [resolvedId, notify, socket]);
+  }, [resolvedId, socket]);
 
   const enqueue = useCallback(
     (partial: Omit<PendingOp, 'clientEventId' | 'clientSeq' | 'createdAt'>) => {

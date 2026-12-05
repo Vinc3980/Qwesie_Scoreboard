@@ -62,28 +62,42 @@ export function initSocketServer(httpServer: HttpServer, corsOrigin: string): So
       if (!matchId) return;
       const room = roomForMatch(matchId);
       socket.join(room);
+
+      // The match snapshot is what the console needs to score. Only a failure
+      // here should surface the "Failed to load match snapshot" toast.
+      let match: { id: string; court: string | null } | null = null;
       try {
-        const match = await prisma.match.findUnique({ where: { id: matchId }, select: { id: true, court: true } });
+        match = await prisma.match.findUnique({ where: { id: matchId }, select: { id: true, court: true } });
         if (match?.court) socket.join(roomForCourt(match.court));
         const state = await MatchService.getMatchState(matchId);
         socket.emit(SOCKET_EVENTS.MATCH_SNAPSHOT, state);
         socket.emit(SOCKET_EVENTS.MATCH_STATE, state);
+      } catch (e) {
+        logger.error(`MATCH_JOIN failed for ${matchId}: ${(e as Error)?.message || e}`, e);
+        socket.emit(SOCKET_EVENTS.MATCH_ERROR, { message: 'Failed to load match snapshot' });
+        return;
+      }
+
+      // Graphics/scene state is independent: a bad legacy row must not fail the
+      // match join or spam the operator with a misleading snapshot error.
+      try {
         const scene = await getOutputSceneState(matchId);
         socket.emit(SOCKET_EVENTS.OUTPUT_SCENE_STATE, scene);
         socket.emit(SOCKET_EVENTS.SCOREBUG_SETTINGS, scene.scorebug);
-        try {
-          const t = clientTypes.get(socket.id) || 'other';
-          if (t !== 'scorebug' && t !== 'graphics' && t !== 'all') {
-            const preview = await getOutputPreviewState(matchId);
-            socket.emit((SOCKET_EVENTS as any).OUTPUT_PREVIEW_STATE || 'output:preview:state', preview);
-          }
-          if (t === 'console' || t === 'other') {
-            socket.emit(SOCKET_EVENTS.OUTPUT_ACK_STATE, { matchId, court: match?.court || null, acks: getOutputAcksForMatch(matchId), ts: new Date().toISOString() });
-          }
-        } catch {}
       } catch (e) {
-        socket.emit(SOCKET_EVENTS.MATCH_ERROR, { message: 'Failed to load match snapshot' });
+        logger.error(`MATCH_JOIN scene load failed for ${matchId}: ${(e as Error)?.message || e}`, e);
       }
+
+      try {
+        const t = clientTypes.get(socket.id) || 'other';
+        if (t !== 'scorebug' && t !== 'graphics' && t !== 'all') {
+          const preview = await getOutputPreviewState(matchId);
+          socket.emit((SOCKET_EVENTS as any).OUTPUT_PREVIEW_STATE || 'output:preview:state', preview);
+        }
+        if (t === 'console' || t === 'other') {
+          socket.emit(SOCKET_EVENTS.OUTPUT_ACK_STATE, { matchId, court: match?.court || null, acks: getOutputAcksForMatch(matchId), ts: new Date().toISOString() });
+        }
+      } catch {}
     });
 
     socket.on(SOCKET_EVENTS.MATCH_LEAVE, async (payload: any) => {

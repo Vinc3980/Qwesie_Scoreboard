@@ -43,6 +43,28 @@ describe('broadcast.service toState', () => {
     expect(state.scorebug.tournamentLabel).toBe('Finals');
   });
 
+  it('falls back to a valid layout when a legacy row stores scorebugVariant "default"', () => {
+    const row = {
+      matchId: 'm3',
+      scene: 'PLAY',
+      isVisible: false,
+      scorebugVisible: true,
+      scorebugVariant: 'default',
+      scorebugPosition: 'top-left',
+      scorebugScale: 1,
+      lockScene: false,
+      timerEndsAt: null,
+      version: 1,
+      payload: { activeTemplate: 'SCOREBUG', graphicPayload: {}, graphicStartedAt: null, autoTriggers: {} },
+    } as any;
+
+    // Regression: this used to throw inside sanitizeScorebugThemeConfig and
+    // abort the socket match join with "Failed to load match snapshot".
+    expect(() => toState(row, 1)).not.toThrow();
+    const state = toState(row, 1);
+    expect(state.scorebug.variant).toBe('classic');
+  });
+
   it('emits null template/payload for PLAY/scorebug state', () => {
     const row = {
       matchId: 'm2',

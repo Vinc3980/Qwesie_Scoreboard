@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 
@@ -52,8 +52,16 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const error = useCallback((msg: string, opts?: NotificationOptions) => showNotification('error', msg, opts), [showNotification]);
   const info = useCallback((msg: string, opts?: NotificationOptions) => showNotification('info', msg, opts), [showNotification]);
 
+  // Keep the context value stable across notification updates. Otherwise every
+  // toast re-renders consumers that depend on `notify` (e.g. useMatch's socket
+  // effect) and can re-trigger the very request that failed.
+  const value = useMemo(
+    () => ({ showNotification, success, error, info }),
+    [showNotification, success, error, info],
+  );
+
   return (
-    <NotificationContext.Provider value={{ showNotification, success, error, info }}>
+    <NotificationContext.Provider value={value}>
       {children}
       <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none" aria-live="polite" aria-relevant="additions">
         <AnimatePresence>
