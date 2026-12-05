@@ -197,8 +197,25 @@ export const ScorebugDesignerPage: React.FC = () => {
 
   const scenarioMatch = useMemo(() => {
     const s = SCENARIOS[scenario] || SCENARIOS['mid-set'];
-    return { id: 'preview', status: 'LIVE', tournament: 'Preview Tournament', court: 'Court 1', ...s, rules: { timeoutsPerSet: 2 } };
-  }, [scenario]);
+    const live = currentMatch as any;
+    const base = live ? {
+      id: live.id || 'preview',
+      status: live.status || 'LIVE',
+      tournament: live.tournament || live.tournamentName || live.competitionName || 'Preview Tournament',
+      court: live.court || 'Court 1',
+      teams: {
+        A: { ...(s.teams?.A || {}), name: live.teams?.A?.name || live.homeTeamName || s.teams?.A?.name, shortName: live.teams?.A?.shortName || live.homeTeamShortName || s.teams?.A?.shortName, logoUrl: live.teams?.A?.logoUrl || live.homeTeamLogoUrl || s.teams?.A?.logoUrl },
+        B: { ...(s.teams?.B || {}), name: live.teams?.B?.name || live.awayTeamName || s.teams?.B?.name, shortName: live.teams?.B?.shortName || live.awayTeamShortName || s.teams?.B?.shortName, logoUrl: live.teams?.B?.logoUrl || live.awayTeamLogoUrl || s.teams?.B?.logoUrl },
+      },
+    } : {
+      id: 'preview',
+      status: 'LIVE',
+      tournament: 'Preview Tournament',
+      court: 'Court 1',
+      teams: s.teams,
+    };
+    return { ...base, ...s, teams: base.teams, rules: { timeoutsPerSet: 2 } };
+  }, [scenario, currentMatch]);
   const timeoutEndsAt = useMemo(() => scenario === 'timeout' ? new Date(Date.now() + 45_000).toISOString() : null, [scenario]);
 
   const previewSettings = useMemo(() => ({

@@ -325,7 +325,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
         <div className="rounded-xl border border-border p-3 space-y-2 bg-surface-raised">
           <div className="font-bold text-sm text-fg">Scorebug quick settings {matchId ? '' : '(select/open a match)'}</div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-            <Select defaultValue={scene?.scorebug?.variant || 'classic'} onChange={e => setScorebug({ variant: e.target.value })}><option value="classic">Classic</option><option value="compact">Compact</option><option value="wide">Wide</option></Select>
+            <Select defaultValue={scene?.scorebug?.variant || 'stacked'} onChange={e => setScorebug({ variant: e.target.value })}><option value="stacked">Stacked (default)</option><option value="classic">Classic</option><option value="compact">Compact</option><option value="wide">Wide</option></Select>
             <Select defaultValue={scene?.scorebug?.position || 'top-left'} onChange={e => setScorebug({ position: e.target.value })}><option value="top-left">Top-left</option><option value="top-right">Top-right</option><option value="bottom-left">Bottom-left</option><option value="bottom-right">Bottom-right</option></Select>
             <Select defaultValue={String(scene?.scorebug?.scale ?? 1)} onChange={e => setScorebug({ scale: Number(e.target.value) })}><option value="0.75">Scale 0.75</option><option value="1">Scale 1</option><option value="1.25">Scale 1.25</option><option value="1.5">Scale 1.5</option></Select>
             <Button variant="secondary" onClick={() => setScorebug({ visible: !(scene?.scorebug?.visible !== false) })}>{scene?.scorebug?.visible !== false ? 'Hide scorebug' : 'Show scorebug'}</Button>

@@ -22,7 +22,7 @@ export const scorebugScoreChangeAnimationSchema = z.enum(['flip', 'slide', 'puls
 export const scorebugShadowPresetSchema = z.enum(['none', 'soft', 'medium', 'strong']);
 
 export const scorebugLayoutSchema = z.object({
-  variant: z.enum(['classic', 'compact', 'wide', 'stacked', 'mini', 'pill', 'set-table', 'bottom-bar', 'top-bar', 'side-panel']).default('classic'),
+  variant: z.enum(['classic', 'compact', 'wide', 'stacked', 'mini', 'pill', 'set-table', 'bottom-bar', 'top-bar', 'side-panel']).default('stacked'),
   anchor: scorebugAnchorSchema.default('top-left'),
   offsetX: z.number().finite().min(-400).max(400).default(0),
   offsetY: z.number().finite().min(-400).max(400).default(0),
@@ -375,8 +375,8 @@ export function resolveTeamColorPlacement(
 
 export function migrateLegacyScorebugSettings(settings: any): Partial<ScorebugThemeConfig> {
   const s = settings || {};
-  const variant = String(s.variant || 'classic').toLowerCase();
-  const normalizedVariant = variant === 'compact' ? 'compact' : variant === 'wide' ? 'wide' : variant === 'stacked' ? 'stacked' : 'classic';
+  const variant = String(s.variant || 'stacked').toLowerCase();
+  const normalizedVariant = variant === 'compact' ? 'compact' : variant === 'wide' ? 'wide' : variant === 'stacked' ? 'stacked' : variant === 'classic' ? 'classic' : variant === 'mini' ? 'mini' : variant === 'pill' ? 'pill' : variant === 'set-table' ? 'set-table' : variant === 'bottom-bar' ? 'bottom-bar' : variant === 'top-bar' ? 'top-bar' : variant === 'side-panel' ? 'side-panel' : 'stacked';
   const position = String(s.position || 'top-left').toLowerCase();
   const anchor = (['top-left','top-center','top-right','middle-left','middle-center','middle-right','bottom-left','bottom-center','bottom-right'].includes(position) ? position : 'top-left') as ScorebugAnchor;
   const scaleRaw = Number(s.scale ?? 1);

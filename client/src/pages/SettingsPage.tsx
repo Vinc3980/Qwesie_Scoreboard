@@ -9,8 +9,9 @@ import { Modal } from '../components/ui/Modal.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { useNotification } from '../contexts/NotificationContext.js';
 import { useUnsavedChangesGuard, UnsavedChangesDialog } from '../hooks/useUnsavedChangesGuard.js';
-import { authApi, venuesApi, courtsApi } from '../services/api.js';
-import { Shield, Server, Sliders, Palette, KeyRound, LogOut, Eye, EyeOff, Save, Tv, Image as ImageIcon } from 'lucide-react';
+import { authApi, venuesApi, courtsApi, systemApi } from '../services/api.js';
+import { ImageUpload } from '../components/ui/ImageUpload.js';
+import { Shield, Sliders, Palette, KeyRound, LogOut, Eye, EyeOff, Save, Tv, Image as ImageIcon } from 'lucide-react';
 import { getStoredTheme, setTheme, subscribeTheme, type ThemeMode } from '../utils/theme.js';
 
 const SETTINGS_KEY = 'qwesie.settings.defaults';
@@ -183,8 +184,48 @@ export const SettingsPage: React.FC = () => {
     else update('match', { ruleset });
   };
 
-  const saveAll = () => {
+  useEffect(() => {
+    (async () => {
+      try {
+        const b: any = await (systemApi as any).getGlobalBrand?.();
+        if (b && typeof b === 'object') {
+          setSettings(prev => ({
+            ...prev,
+            branding: {
+              ...prev.branding,
+              logoUrl: b.logoUrl || b.logo?.url || prev.branding.logoUrl || '',
+              primaryColor: b.primaryColor || b.colors?.primary || prev.branding.primaryColor,
+              secondaryColor: b.secondaryColor || b.colors?.secondary || prev.branding.secondaryColor,
+            },
+          }));
+        }
+      } catch { /* keep local defaults */ }
+    })();
+  }, []);
+
+  const saveAll = async () => {
     saveSettings(settings);
+    try {
+      if ((systemApi as any).setGlobalBrand) {
+        const existing: any = await (systemApi as any).getGlobalBrand?.().catch(() => ({}));
+        await (systemApi as any).setGlobalBrand({
+          ...(existing && typeof existing === 'object' ? existing : {}),
+          logoUrl: settings.branding.logoUrl || null,
+          primaryColor: settings.branding.primaryColor || null,
+          secondaryColor: settings.branding.secondaryColor || null,
+          colors: {
+            ...((existing?.colors && typeof existing.colors === 'object') ? existing.colors : {}),
+            primary: settings.branding.primaryColor || null,
+            secondary: settings.branding.secondaryColor || null,
+          },
+        });
+      }
+    } catch (e: any) {
+      // local settings already saved; report server branding save failure
+      notify.error(e?.message || 'Branding saved locally but failed to save to server');
+      setDirty(false);
+      return;
+    }
     setDirty(false);
     notify.success('Settings saved');
   };
@@ -249,14 +290,6 @@ export const SettingsPage: React.FC = () => {
           </div>
         </Card>
 
-        <Card>
-          <CardHeader><CardTitle>System</CardTitle><Server className="w-4 h-4 text-fg-muted" /></CardHeader>
-          <div className="space-y-3">
-            <div><Label>API base</Label><Input value="/api/v1" readOnly /></div>
-            <div><Label>Socket.IO</Label><Input value="Same origin" readOnly /></div>
-            <div><Label>Database</Label><Input value="PostgreSQL via Prisma (server/.env)" readOnly /></div>
-          </div>
-        </Card>
 
         <Card>
           <CardHeader><CardTitle>Match defaults</CardTitle><Sliders className="w-4 h-4 text-fg-muted" /></CardHeader>
@@ -329,12 +362,23 @@ export const SettingsPage: React.FC = () => {
         <Card>
           <CardHeader><CardTitle>Branding</CardTitle><ImageIcon className="w-4 h-4 text-fg-muted" /></CardHeader>
           <div className="space-y-3">
-            <div><Label>Logo URL</Label><Input value={settings.branding.logoUrl} onChange={e=>update('branding', { logoUrl: e.target.value })} placeholder="https://... or /uploads/..." /></div>
-            <div className="grid grid-cols-2 gap-2">
-              <div><Label>Primary color</Label><div className="flex gap-2 items-center"><input type="color" value={settings.branding.primaryColor || 'rgb(245,158,11)'} onChange={e=>update('branding', { primaryColor: e.target.value })} className="h-10 w-12 rounded border border-border bg-transparent" /><Input value={settings.branding.primaryColor} onChange={e=>update('branding', { primaryColor: e.target.value })} placeholder="e.g. rgb(245,158,11)" /></div></div>
-              <div><Label>Secondary color</Label><div className="flex gap-2 items-center"><input type="color" value={settings.branding.secondaryColor || 'rgb(17,24,39)'} onChange={e=>update('branding', { secondaryColor: e.target.value })} className="h-10 w-12 rounded border border-border bg-transparent" /><Input value={settings.branding.secondaryColor} onChange={e=>update('branding', { secondaryColor: e.target.value })} placeholder="e.g. rgb(17,24,39)" /></div></div>
+            <div>
+              <Label>Brand logo</Label>
+              <ImageUpload
+                label="Logo"
+                scope="brand-logo"
+                aspect={2}
+                previewShape="landscape"
+                value={settings.branding.logoUrl ? { url: settings.branding.logoUrl } : null}
+                onChange={(v) => update('branding', { logoUrl: v?.url || '' })}
+                helpText="PNG/JPG/WebP, up to 5 MB. Used in console header, login, and graphics fallbacks."
+              />
             </div>
-            <p className="text-xs text-fg-subtle">Branding defaults for graphics/outputs where supported. Saved on this device.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <div><Label>Primary color</Label><div className="flex gap-2 items-center"><input type="color" value={/^#[0-9a-fA-F]{6}$/.test(settings.branding.primaryColor || '') ? settings.branding.primaryColor : '#f59e0b'} onChange={e=>update('branding', { primaryColor: e.target.value })} className="h-10 w-12 rounded border border-border bg-transparent" /><Input value={settings.branding.primaryColor} onChange={e=>update('branding', { primaryColor: e.target.value })} placeholder="#F59E0B" /></div></div>
+              <div><Label>Secondary color</Label><div className="flex gap-2 items-center"><input type="color" value={/^#[0-9a-fA-F]{6}$/.test(settings.branding.secondaryColor || '') ? settings.branding.secondaryColor : '#111827'} onChange={e=>update('branding', { secondaryColor: e.target.value })} className="h-10 w-12 rounded border border-border bg-transparent" /><Input value={settings.branding.secondaryColor} onChange={e=>update('branding', { secondaryColor: e.target.value })} placeholder="#111827" /></div></div>
+            </div>
+            <p className="text-xs text-fg-subtle">Branding is saved to server settings when you click Save settings (shared across operators/devices). Match/output defaults remain device-local for now.</p>
             {dirty && <div className="text-xs text-warning">Unsaved changes</div>}
           </div>
         </Card>

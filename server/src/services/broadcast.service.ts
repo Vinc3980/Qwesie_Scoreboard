@@ -156,7 +156,7 @@ async function ensureRow(matchId: string) {
   let row = await prisma.broadcastGraphicState.findFirst({ where });
   if (row) return row;
   try {
-    row = await prisma.broadcastGraphicState.create({ data: { matchId, graphicType: 'SCENE' as any, scene: 'PLAY' as any, isVisible: true, scorebugVisible: true, scorebugVariant: 'classic', scorebugPosition: 'top-left', scorebugScale: 1, lockScene: false, payload: { autoTriggers: DEFAULT_AUTO, activeTemplate: 'SCOREBUG', graphicPayload: {}, graphicStartedAt: null, previewCue: null } } as any });
+    row = await prisma.broadcastGraphicState.create({ data: { matchId, graphicType: 'SCENE' as any, scene: 'PLAY' as any, isVisible: true, scorebugVisible: true, scorebugVariant: 'stacked', scorebugPosition: 'top-left', scorebugScale: 1, lockScene: false, payload: { autoTriggers: DEFAULT_AUTO, activeTemplate: 'SCOREBUG', graphicPayload: {}, graphicStartedAt: null, previewCue: null } } as any });
   } catch (e: any) {
     // Several screens (console, scorebug, studio) can join at once on a new
     // match. The unique (matchId, graphicType) constraint means one create wins
@@ -182,11 +182,11 @@ const SCOREBUG_LAYOUT_ANCHORS = new Set([
  * the whole scene (and, through the socket join, the whole match snapshot).
  */
 function normalizeLegacyLayout(input: { variant?: unknown; position?: unknown; scale?: unknown }) {
-  const variant = String(input.variant || 'classic').toLowerCase();
+  const variant = String(input.variant || 'stacked').toLowerCase();
   const position = String(input.position || 'top-left').toLowerCase();
   const scaleRaw = Number(input.scale);
   return {
-    variant: SCOREBUG_LAYOUT_VARIANTS.has(variant) ? variant : 'classic',
+    variant: SCOREBUG_LAYOUT_VARIANTS.has(variant) ? variant : 'stacked',
     position: SCOREBUG_LAYOUT_ANCHORS.has(position) ? position : 'top-left',
     scale: Number.isFinite(scaleRaw) ? Math.min(2, Math.max(0.5, scaleRaw)) : 1,
   };

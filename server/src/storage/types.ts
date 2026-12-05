@@ -1,4 +1,4 @@
-export type ImageScope = 'player-photo' | 'team-logo' | 'team-coach' | 'team-photo' | 'generic';
+export type ImageScope = 'player-photo' | 'team-logo' | 'team-coach' | 'team-photo' | 'brand-logo' | 'generic';
 
 export interface StoredObject {
   key: string;

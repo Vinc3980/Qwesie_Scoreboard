@@ -30,7 +30,7 @@ export function uploadMiddleware(req: Request, res: Response, next: NextFunction
 
 function parseScope(req: Request): ImageScope {
   const raw = String((req.body?.scope || req.query?.scope || 'generic') as string).toLowerCase();
-  const allowed: ImageScope[] = ['player-photo', 'team-logo', 'team-coach', 'team-photo', 'generic'];
+  const allowed: ImageScope[] = ['player-photo', 'team-logo', 'team-coach', 'team-photo', 'brand-logo', 'generic'];
   return (allowed.includes(raw as ImageScope) ? raw : 'generic') as ImageScope;
 }
 

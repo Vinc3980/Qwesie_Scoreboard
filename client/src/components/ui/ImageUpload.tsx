@@ -10,7 +10,7 @@ export type ImageValue = {
   thumbKey?: string | null;
 };
 
-type Scope = 'player-photo' | 'team-logo' | 'team-coach' | 'team-photo' | 'generic';
+type Scope = 'player-photo' | 'team-logo' | 'team-coach' | 'team-photo' | 'brand-logo' | 'generic';
 
 type Props = {
   label?: string;

@@ -9,12 +9,13 @@ const ALLOWED = new Map<string, 'jpeg' | 'png' | 'webp'>([
   ['image/webp', 'webp'],
 ]);
 
-const SCOPE_SIZE: Record<ImageScope, { width: number; height: number; thumb: number }> = {
-  'player-photo': { width: 900, height: 1200, thumb: 160 },
-  'team-logo': { width: 512, height: 512, thumb: 160 },
-  'team-coach': { width: 512, height: 512, thumb: 160 },
-  'team-photo': { width: 1200, height: 675, thumb: 320 },
-  generic: { width: 1200, height: 1200, thumb: 160 },
+const SCOPE_SIZE: Record<ImageScope, { width: number; height: number; thumb: number; fit: 'cover' | 'inside' }> = {
+  'player-photo': { width: 900, height: 1200, thumb: 160, fit: 'cover' },
+  'team-logo': { width: 512, height: 512, thumb: 160, fit: 'cover' },
+  'team-coach': { width: 512, height: 512, thumb: 160, fit: 'cover' },
+  'team-photo': { width: 1200, height: 675, thumb: 320, fit: 'cover' },
+  'brand-logo': { width: 1200, height: 600, thumb: 240, fit: 'inside' },
+  generic: { width: 1200, height: 1200, thumb: 160, fit: 'cover' },
 };
 
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -53,11 +54,11 @@ export async function processImageUpload(input: {
 
   const base = sharp(input.buffer, { failOn: 'error' }).rotate();
   const main = await base.clone()
-    .resize(dims.width, dims.height, { fit: 'cover', position: 'centre', withoutEnlargement: false })
+    .resize(dims.width, dims.height, { fit: dims.fit, position: 'centre', withoutEnlargement: true, background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .webp({ quality: 82 })
     .toBuffer();
   const thumb = await sharp(input.buffer, { failOn: 'error' }).rotate()
-    .resize(dims.thumb, dims.thumb, { fit: 'cover', position: 'centre', withoutEnlargement: false })
+    .resize(dims.thumb, dims.thumb, { fit: dims.fit, position: 'centre', withoutEnlargement: true, background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .webp({ quality: 78 })
     .toBuffer();
 
@@ -78,6 +79,7 @@ function scopePrefix(scope: ImageScope): string {
     case 'team-logo': return 'teams/logos';
     case 'team-coach': return 'teams/coaches';
     case 'team-photo': return 'teams/photos';
+    case 'brand-logo': return 'brand/logos';
     default: return 'uploads';
   }
 }

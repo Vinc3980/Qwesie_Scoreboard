@@ -112,7 +112,7 @@ export const authApi = {
 export const uploadsApi = {
   upload: async (
     file: File,
-    scope: 'player-photo' | 'team-logo' | 'team-coach' | 'team-photo' | 'generic' = 'generic',
+    scope: 'player-photo' | 'team-logo' | 'team-coach' | 'team-photo' | 'brand-logo' | 'generic' = 'generic',
     onProgress?: (percent: number) => void,
   ): Promise<{ url: string; thumbUrl?: string | null; key?: string | null; thumbKey?: string | null; width?: number; height?: number; filename?: string }> => {
     const fd = new FormData();
