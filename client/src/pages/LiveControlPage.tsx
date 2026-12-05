@@ -1585,6 +1585,19 @@ export const LiveControlPage: React.FC = () => {
           <div className={cn('text-[11px] px-2 py-1 rounded border font-semibold', programOnAir ? 'border-danger/40 text-danger bg-danger-subtle' : 'border-border text-fg-muted bg-surface-sunken')}>{programOnAir ? `ON AIR: ${onAirGraphicName}` : 'ON AIR: Scorebug / Clear'}</div>
           <div className="text-[11px] text-fg-muted">Preview: <span className="text-fg font-semibold">{cueLabel(previewState.cue)}</span></div>
         </div>
+        <div className="flex items-center gap-2 flex-wrap mt-2">
+          <Label className="!mb-0 text-[11px]">Scorebug</Label>
+          {(['auto','on','off'] as const).map((m) => {
+            const mode = String((scene as any)?.scorebug?.mode || ((scene as any)?.scorebug?.visible === false ? 'off' : 'auto'));
+            const active = mode === m;
+            return (
+              <button key={m} type="button" className={cn('px-2.5 py-1 rounded text-[11px] font-semibold border', active ? 'bg-accent text-accent-fg border-accent' : 'bg-surface-sunken text-fg-muted border-border hover:bg-surface-alt')} onClick={async () => { if (!matchId) return; try { await broadcastApi.setScene(matchId, { scorebug: { mode: m, visible: m !== 'off' } }); await refetchScene(); } catch (e: any) { notify.error(e?.message || 'Failed to set scorebug mode'); } }}>
+                {m === 'auto' ? 'Auto (hide on full-screen)' : m === 'on' ? 'On' : 'Off'}
+              </button>
+            );
+          })}
+          <span className={cn('text-[11px] px-2 py-1 rounded border', (scene as any)?.scorebug?.visible !== false ? 'border-success/40 text-success bg-success-subtle' : 'border-warning/40 text-warning bg-warning-subtle')}>{(scene as any)?.scorebug?.visible !== false ? 'Scorebug ON AIR' : 'Scorebug OFF AIR'}</span>
+        </div>
       </Card>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">

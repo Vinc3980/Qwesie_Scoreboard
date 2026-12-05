@@ -470,7 +470,7 @@ export const broadcastApi = {
     const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/resume`);
     return res.data.data;
   },
-  setScene: async (matchId: string, body: { scene?: string; lock?: boolean; timerEndsAt?: string | null; template?: string | null; payload?: any; startedAt?: string | null; scorebug?: { visible?: boolean; variant?: string; position?: string; scale?: number; showSetHistory?: boolean; showPreMatch?: boolean; showLogos?: boolean; showTournament?: boolean; tournamentLabel?: string | null } }): Promise<any> => {
+  setScene: async (matchId: string, body: { scene?: string; lock?: boolean; timerEndsAt?: string | null; template?: string | null; payload?: any; startedAt?: string | null; scorebug?: { visible?: boolean; mode?: 'auto' | 'on' | 'off'; variant?: string; position?: string; scale?: number; showSetHistory?: boolean; showPreMatch?: boolean; showLogos?: boolean; showTournament?: boolean; tournamentLabel?: string | null } }): Promise<any> => {
     const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/scene`, body);
     return res.data.data;
   },
