@@ -306,7 +306,7 @@ const StackedScorebug: React.FC<{
   const border = `${theme.shape.borderWidth}px solid ${theme.shape.borderColor}`;
   const shadow = shadowFor(theme.shape.shadow);
 
-  const nameBoxW = width - accentBarW - (theme.content.showLogos ? logoSize + 10 : 0) - prevW - setsBoxW - pointsBoxW - 20 - (showServe ? 16 : 0);
+  const nameBoxW = Math.max(60, width - accentBarW - (theme.content.showLogos ? logoSize + 10 : 0) - prevW - setsBoxW - pointsBoxW - 20 - (showServe ? 16 : 0));
   const nameFontA = useFitText(A.name, { max: Math.max(16, Math.round(rowH * 0.42)), min: 13, boxWidth: Math.max(60, nameBoxW), weight: theme.typography.weight, family: theme.typography.fontFamily, letterSpacingEm: theme.typography.letterSpacing });
   const nameFontB = useFitText(B.name, { max: Math.max(16, Math.round(rowH * 0.42)), min: 13, boxWidth: Math.max(60, nameBoxW), weight: theme.typography.weight, family: theme.typography.fontFamily, letterSpacingEm: theme.typography.letterSpacing });
 

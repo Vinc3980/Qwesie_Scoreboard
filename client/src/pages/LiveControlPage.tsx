@@ -1619,7 +1619,7 @@ export const LiveControlPage: React.FC = () => {
                 </div>
                 <div className="flex items-start gap-2 flex-wrap">
                   {(() => {
-                    const ctxBase = { competitionId: (match as any)?.competitionId, divisionId: (match as any)?.divisionId, leaderCategory, team: 'A' };
+                    const ctxBase = { match, competitionId: (match as any)?.competitionId, divisionId: (match as any)?.divisionId, leaderCategory, team: 'A', setNumber: match?.current_set || 1 };
                     const q = cueSearch.trim().toLowerCase();
                     const order = cueLayout.order || [];
                     let defs = CUE_BOARD.slice().sort((a,b)=>{ const ai=order.indexOf(a.id); const bi=order.indexOf(b.id); return (ai===-1?999:ai)-(bi===-1?999:bi); });

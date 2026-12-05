@@ -1041,8 +1041,17 @@ export const TeamSquadProfiles: React.FC<{ match: AnyMatch; scene?: AnyScene; pa
   const team = match?.teams?.[side] || {};
   const roster = teamRoster(match, side);
   const pageSize = Math.max(1, Math.min(3, Number(p.pageSize) || 3));
-  const page = Math.max(0, Number(p.page) || 0);
+  const requestedPage = Math.max(0, Number(p.page) || 0);
   const totalPages = Math.max(1, Math.ceil(roster.length / pageSize));
+  const [autoPage, setAutoPage] = React.useState(0);
+  React.useEffect(() => { setAutoPage(0); }, [side, roster.length, requestedPage]);
+  React.useEffect(() => {
+    if (p.page != null) return; // explicit page: don't auto-cycle
+    if (totalPages <= 1) return;
+    const t = window.setInterval(() => setAutoPage((n) => (n + 1) % totalPages), 5000);
+    return () => window.clearInterval(t);
+  }, [p.page, totalPages, side, roster.length]);
+  const page = p.page != null ? Math.min(requestedPage, totalPages - 1) : (autoPage % totalPages);
   const safePage = Math.min(page, totalPages - 1);
   const slice = roster.slice(safePage * pageSize, safePage * pageSize + pageSize);
   const color = side === 'A' ? 'var(--team-a)' : 'var(--team-b)';
