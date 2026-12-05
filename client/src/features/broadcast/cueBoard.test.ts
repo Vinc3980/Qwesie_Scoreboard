@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CUE_BOARD, resolveCue, cueDisabledReason } from './cueBoard.js';
+import { CUE_BOARD, resolveCue, cueDisabledReason, missingCueTemplates } from './cueBoard.js';
+import { TEMPLATE_COMPONENTS } from './templates.js';
 
 describe('cue board', () => {
   it('keeps keys 1-7 on first seven match cues', () => {
@@ -23,5 +24,11 @@ describe('cue board', () => {
       expect(cueDisabledReason(def, ctx)).toMatch(/No competition/);
     }
     expect(cueDisabledReason(CUE_BOARD.find(c => c.id === 'play')!, ctx)).toBeNull();
+  });
+
+  it('has a cue for every renderable graphic template (library/board parity)', () => {
+    const templateIds = Object.keys(TEMPLATE_COMPONENTS).filter((id) => !['PLAY','TIMEOUT','BREAK'].includes(id));
+    const missing = missingCueTemplates(templateIds);
+    expect(missing).toEqual([]);
   });
 });
