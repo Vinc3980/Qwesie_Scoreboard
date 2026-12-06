@@ -2878,6 +2878,33 @@ export class MatchService {
 
     const teamA = buildTeam('A');
     const teamB = buildTeam('B');
+    const computeLineupReadiness = (team: any, setNumber: number) => {
+      const list = Array.isArray(team?.setLineups) ? team.setLineups : [];
+      const entry = list.find((s: any) => Number(s?.setNumber) === Number(setNumber));
+      const slots = Array.isArray(entry?.slots) ? entry.slots : [];
+      const filled = slots.filter((p: any) => p?.id || p?.playerId || p?.name || p?.jerseyNumber != null);
+      const missingPositions = Array.from({ length: 6 }, (_, i) => i + 1).filter((pos) => !slots.some((p: any) => Number(p?.position) === pos && (p?.id || p?.playerId || p?.name || p?.jerseyNumber != null)));
+      let source: 'saved' | 'carried-over' | 'live' | 'none' = filled.length >= 6 ? 'saved' : 'none';
+      let ready = filled.length >= 6;
+      let count = filled.length;
+      // carry-over: use previous saved set if current not ready (set > 1)
+      if (!ready && Number(setNumber) > 1) {
+        const prev = list.filter((s: any) => Number(s?.setNumber) < Number(setNumber)).sort((a: any,b:any)=>Number(b.setNumber)-Number(a.setNumber))[0];
+        const prevSlots = Array.isArray(prev?.slots) ? prev.slots : [];
+        const prevFilled = prevSlots.filter((p: any) => p?.id || p?.playerId || p?.name || p?.jerseyNumber != null);
+        if (prevFilled.length >= 6) { ready = true; count = prevFilled.length; source = 'carried-over'; missingPositions.length = 0; }
+      }
+      // live fallback
+      if (!ready) {
+        const live = Array.isArray(team?.lineup) ? team.lineup.filter((p: any) => p?.id || p?.playerId || p?.name || p?.jerseyNumber != null) : [];
+        if (live.length >= 6) { ready = true; count = live.length; source = 'live'; missingPositions.length = 0; }
+        else { count = Math.max(count, live.length); }
+      }
+      return { ready, count, missingPositions, setNumber: Number(setNumber), source };
+    };
+    const lrSet = Number(m.currentSetNumber || 1);
+    (teamA as any).lineupReadiness = { [lrSet]: computeLineupReadiness(teamA, lrSet) };
+    (teamB as any).lineupReadiness = { [lrSet]: computeLineupReadiness(teamB, lrSet) };
     const setScoresA = Array.from({ length: 5 }, (_, i) => m.sets.find((s: any) => s.setNumber === i + 1)?.homePoints ?? 0);
     const setScoresB = Array.from({ length: 5 }, (_, i) => m.sets.find((s: any) => s.setNumber === i + 1)?.awayPoints ?? 0);
     const setHistory: SetHistoryItem[] = m.sets.map((s: any) => ({ number: s.setNumber, scoreA: s.homePoints, scoreB: s.awayPoints, winner: s.winnerSide ? teamFromSide(s.winnerSide) : null, pendingEnd: !!(s as any).pendingEnd }));

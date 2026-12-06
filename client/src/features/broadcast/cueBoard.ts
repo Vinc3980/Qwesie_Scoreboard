@@ -1,18 +1,26 @@
 export type Cue = { template: string | null; payload?: Record<string, any>; duration?: number | null; autoReturn?: boolean };
 export type CueDef = { id: string; group: 'Match'|'Intro'|'League'|'Team & player'|'Brand'; label: string; key?: string; cue: Cue | ((ctx: any) => Cue); disabledReason?: (ctx: any) => string | null; keywords?: string; defaultHidden?: boolean };
 
-function startingSixDisabledReason(ctx: any, side: 'A' | 'B') {
+export function startingSixDisabledReason(ctx: any, side: 'A' | 'B') {
   const team = ctx?.match?.teams?.[side];
   const setNumber = Number(ctx?.setNumber || ctx?.match?.current_set || 1);
+  const readiness = team?.lineupReadiness?.[setNumber] || team?.lineupReadiness?.[String(setNumber)];
+  if (readiness?.ready) return null;
+  if (readiness && typeof readiness.count === 'number') {
+    const teamLabel = team?.shortName || team?.name || (side === 'A' ? 'Home' : 'Away');
+    const missing = Array.isArray(readiness.missingPositions) && readiness.missingPositions.length
+      ? ` (missing P${readiness.missingPositions.join(', P')})`
+      : '';
+    return `${teamLabel}: ${readiness.count} of 6 starters set${missing} [Set lineup]`;
+  }
   const setLineups = Array.isArray(team?.setLineups) ? team.setLineups : [];
   const entry = setLineups.find((s: any) => Number(s?.setNumber) === setNumber);
   const slots = Array.isArray(entry?.slots) ? entry.slots.filter((p: any) => p?.id || p?.playerId || p?.name || p?.jerseyNumber != null) : [];
   if (slots.length >= 6) return null;
-  // fallback: live lineup
   const live = Array.isArray(team?.lineup) ? team.lineup.filter((p: any) => p?.id || p?.playerId || p?.name || p?.jerseyNumber != null) : [];
   if (live.length >= 6) return null;
-  const teamLabel = side === 'A' ? 'Home' : 'Away';
-  return `${teamLabel} starting six not set for Set ${setNumber} [Set lineup]`;
+  const teamLabel = team?.shortName || team?.name || (side === 'A' ? 'Home' : 'Away');
+  return `${teamLabel}: ${Math.max(slots.length, live.length)} of 6 starters set for Set ${setNumber} [Set lineup]`;
 }
 
 export const CUE_BOARD: CueDef[] = [
