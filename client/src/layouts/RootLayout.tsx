@@ -2,7 +2,7 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, CalendarDays, RadioTower, Users, UserSquare2, Trophy, BarChart3,
-  Archive, FileText, Settings, ChevronRight, Shield, Tv, Moon, Sun, ExternalLink, HelpCircle, Command, Palette, ListOrdered, CalendarRange
+  Archive, FileText, Settings, ChevronRight, Shield, Tv, Moon, Sun, ExternalLink, HelpCircle, Command, Palette, ListOrdered, CalendarRange, PanelLeftClose, PanelLeftOpen, Menu, X
 } from 'lucide-react';
 import { getSocket } from '../services/socket.js';
 import { cn } from '../utils/cn.js';
@@ -131,12 +131,19 @@ function buildBreadcrumbs(pathname: string) {
   return crumbs;
 }
 
+type SidebarMode = 'expanded' | 'collapsed';
+const SIDEBAR_KEY = 'qwesie.sidebar.mode';
+
 export const RootLayout: React.FC = () => {
   const [isConnected, setIsConnected] = useState(false);
   const [now, setNow] = useState(new Date());
   const [theme, setThemeState] = useState<ThemeMode>(() => (typeof window !== 'undefined' ? getStoredTheme() : 'dark'));
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() => {
+    try { return (localStorage.getItem(SIDEBAR_KEY) as SidebarMode) === 'collapsed' ? 'collapsed' : 'expanded'; } catch { return 'expanded'; }
+  });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [clients, setClients] = useState<{ scorebug: number; graphics: number }>({ scorebug: 0, graphics: 0 });
   const [remountNonce, setRemountNonce] = useState(0);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -167,6 +174,9 @@ export const RootLayout: React.FC = () => {
 
   // Keep the header toggle in sync with theme changes made elsewhere (Settings).
   useEffect(() => subscribeTheme(setThemeState), []);
+
+  useEffect(() => { try { localStorage.setItem(SIDEBAR_KEY, sidebarMode); } catch {} }, [sidebarMode]);
+  useEffect(() => { setMobileNavOpen(false); }, [location.pathname]);
 
   useEffect(() => {
     let alive = true;
@@ -300,21 +310,26 @@ export const RootLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen flex bg-background text-fg">
-      <aside className="hidden xl:flex w-[248px] shrink-0 flex-col border-r border-border bg-surface sticky top-0 h-screen">
-        <div className="px-4 py-4 border-b border-border">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-[10px] bg-accent flex items-center justify-center text-accent-fg font-black font-display text-lg">Q</div>
-            <div>
-              <div className="font-extrabold tracking-tight text-2xl leading-none text-fg font-display">QWESIE TV</div>
-              <div className="text-[11px] uppercase tracking-[0.12em] text-fg-muted font-display font-bold">Control</div>
-            </div>
+      <aside className={cn(
+        "hidden xl:flex shrink-0 flex-col border-r border-border bg-surface sticky top-0 h-screen transition-[width] duration-200 ease-out overflow-hidden",
+        sidebarMode === 'collapsed' ? 'w-[72px]' : 'w-[248px]'
+      )}>
+        <div className={cn("border-b border-border", sidebarMode === 'collapsed' ? 'px-3 py-4' : 'px-4 py-4')}>
+          <div className={cn("flex items-center", sidebarMode === 'collapsed' ? 'justify-center' : 'gap-3')}>
+            <div className="h-9 w-9 rounded-[10px] bg-accent flex items-center justify-center text-accent-fg font-black font-display text-lg shrink-0">Q</div>
+            {sidebarMode !== 'collapsed' && (
+              <div className="min-w-0">
+                <div className="font-extrabold tracking-tight text-2xl leading-none text-fg font-display">QWESIE TV</div>
+                <div className="text-[11px] uppercase tracking-[0.12em] text-fg-muted font-display font-bold">Control</div>
+              </div>
+            )}
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+        <nav className={cn("flex-1 overflow-y-auto py-3 space-y-4", sidebarMode === 'collapsed' ? 'px-2' : 'px-3')}>
           {visibleGroups.map((group) => (
             <div key={group.id}>
-              <div className="px-2 mb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-fg-muted font-display">{group.label}</div>
+              {sidebarMode !== 'collapsed' && <div className="px-2 mb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-fg-muted font-display">{group.label}</div>}
               <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = item.icon;
@@ -325,15 +340,17 @@ export const RootLayout: React.FC = () => {
                       to={item.to}
                       onMouseEnter={() => prefetchRoute(item.to)}
                       onFocus={() => prefetchRoute(item.to)}
+                      title={sidebarMode === 'collapsed' ? item.label : undefined}
                       className={cn(
-                        'group flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-semibold transition-colors border focus:outline-none focus-visible:ring-2 focus-visible:ring-focus',
+                        'group flex items-center rounded-[10px] text-sm font-semibold transition-colors border focus:outline-none focus-visible:ring-2 focus-visible:ring-focus',
+                        sidebarMode === 'collapsed' ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-3 py-2',
                         active
                           ? 'bg-accent-subtle text-fg border-accent/40'
                           : 'text-fg-muted border-transparent hover:text-fg hover:bg-surface-alt hover:border-border'
                       )}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate font-display text-[15px] tracking-wide">{item.label}</span>
+                      {sidebarMode !== 'collapsed' && <span className="truncate font-display text-[15px] tracking-wide">{item.label}</span>}
                     </NavLink>
                   );
                 })}
@@ -342,28 +359,34 @@ export const RootLayout: React.FC = () => {
           ))}
         </nav>
 
-        <div className="p-3 border-t border-border space-y-2">
+        <div className={cn("border-t border-border space-y-2", sidebarMode === 'collapsed' ? 'p-2' : 'p-3')}>
           <button
             onClick={() => setOutputsOpen(true)}
-            className="w-full flex items-center gap-2 rounded-[10px] px-3 py-2 text-xs font-semibold text-fg bg-surface-alt border border-border hover:bg-surface-raised transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            className={cn("w-full flex items-center rounded-[10px] text-xs font-semibold text-fg bg-surface-alt border border-border hover:bg-surface-raised transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus", sidebarMode === 'collapsed' ? 'justify-center px-2 py-2.5' : 'gap-2 px-3 py-2')}
             title="Outputs"
           >
-            <Tv className="w-4 h-4" /> Outputs <ChevronRight className="w-3.5 h-3.5 ml-auto" />
+            <Tv className="w-4 h-4 shrink-0" />{sidebarMode !== 'collapsed' && <><span>Outputs</span><ChevronRight className="w-3.5 h-3.5 ml-auto" /></>}
           </button>
           <a
             href={scorebugPreviewUrl}
             target="_blank"
             rel="noreferrer"
-            className="w-full flex items-center gap-2 rounded-[10px] px-3 py-2 text-xs font-semibold text-fg-muted bg-transparent border border-border hover:bg-surface-alt hover:text-fg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-            title="Open scorebug in new tab"
+            className={cn("w-full flex items-center rounded-[10px] text-xs font-semibold text-fg-muted bg-transparent border border-border hover:bg-surface-alt hover:text-fg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-focus", sidebarMode === 'collapsed' ? 'justify-center px-2 py-2.5' : 'gap-2 px-3 py-2')}
+            title="Open scorebug (new tab)"
           >
-            <ExternalLink className="w-4 h-4" /> Open scorebug (new tab)
+            <ExternalLink className="w-4 h-4 shrink-0" />{sidebarMode !== 'collapsed' && <span>Open scorebug (new tab)</span>}
           </a>
-          <div className="rounded-[10px] bg-surface-raised border border-border p-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-fg"><Shield className="w-3.5 h-3.5" /> {user?.name || 'User'}</div>
-            <div className="text-[11px] text-fg-muted mt-0.5">Role: {user?.role}</div>
-            <button onClick={async () => { await logout(); navigate('/login'); }} className="mt-2 w-full rounded-[10px] border border-border px-2 py-1.5 text-xs font-semibold text-fg hover:bg-surface-alt focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">Sign out</button>
-          </div>
+          {sidebarMode !== 'collapsed' ? (
+            <div className="rounded-[10px] bg-surface-raised border border-border p-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-fg"><Shield className="w-3.5 h-3.5" /> {user?.name || 'User'}</div>
+              <div className="text-[11px] text-fg-muted mt-0.5">Role: {user?.role}</div>
+              <button onClick={async () => { await logout(); navigate('/login'); }} className="mt-2 w-full rounded-[10px] border border-border px-2 py-1.5 text-xs font-semibold text-fg hover:bg-surface-alt focus:outline-none focus-visible:ring-2 focus-visible:ring-focus">Sign out</button>
+            </div>
+          ) : (
+            <button onClick={async () => { await logout(); navigate('/login'); }} className="w-full flex items-center justify-center rounded-[10px] px-2 py-2.5 text-xs font-semibold text-fg-muted border border-border hover:bg-surface-alt hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-focus" title="Sign out">
+              <Shield className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </aside>
 
@@ -371,6 +394,22 @@ export const RootLayout: React.FC = () => {
         <header className="sticky top-0 z-40 border-b border-border bg-surface">
           <div className="px-4 md:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
+              <button
+                onClick={() => setSidebarMode(m => m === 'collapsed' ? 'expanded' : 'collapsed')}
+                className="hidden xl:inline-flex items-center justify-center rounded-[10px] p-2 text-fg-muted hover:text-fg hover:bg-surface-alt border border-transparent hover:border-border focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                title={sidebarMode === 'collapsed' ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-label={sidebarMode === 'collapsed' ? 'Expand sidebar' : 'Collapse sidebar'}
+              >
+                {sidebarMode === 'collapsed' ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={() => setMobileNavOpen(v => !v)}
+                className="xl:hidden inline-flex items-center justify-center rounded-[10px] p-2 text-fg-muted hover:text-fg hover:bg-surface-alt border border-border focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                title="Open navigation"
+                aria-label="Open navigation"
+              >
+                {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+              </button>
               <div className="xl:hidden h-8 w-8 rounded-[10px] bg-accent flex items-center justify-center text-accent-fg font-black font-display">Q</div>
               <div className="min-w-0 flex flex-col gap-0.5">
                 <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-fg-muted min-w-0">
@@ -423,32 +462,57 @@ export const RootLayout: React.FC = () => {
             </div>
           </div>
 
-          <div className="xl:hidden border-t border-border px-3 py-2 space-y-2">
+          <div className="xl:hidden border-t border-border px-3 py-2">
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <Tally label="SB" state={sbState} title={sbState === 'on-air' ? 'Scorebug on air' : 'Scorebug off air'} />
               <Tally label="GFX" state={gfxState} title={gfxState === 'ready' ? 'Graphics connected' : 'Graphics not connected'} />
               <Tally label="Socket" state={socketState} title={isConnected ? 'Socket connected' : 'Socket disconnected'} />
             </div>
-            <div className="flex items-center gap-1 overflow-x-auto">
-              {visibleGroups.map((group) => (
-                <div key={group.id} className="flex items-center gap-1 pr-2 mr-1 border-r border-border last:border-r-0 last:mr-0">
-                  {group.items.map((item) => {
-                    const Icon = item.icon;
-                    const active = location.pathname === item.to || (item.to !== '/overview' && location.pathname.startsWith(item.to));
-                    return (
-                      <NavLink key={item.to} to={item.to} onMouseEnter={() => prefetchRoute(item.to)} onFocus={() => prefetchRoute(item.to)} className={cn('flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-semibold whitespace-nowrap border font-display tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', active ? 'bg-accent-subtle text-fg border-accent/40' : 'text-fg-muted border-transparent hover:bg-surface-alt hover:text-fg')}>
-                        <Icon className="w-3.5 h-3.5" /> {item.label}
-                      </NavLink>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
           </div>
+
+          {mobileNavOpen && (
+            <div className="xl:hidden fixed inset-0 z-50">
+              <button className="absolute inset-0 bg-black/50" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />
+              <div className="absolute left-0 top-0 bottom-0 w-[280px] max-w-[85vw] bg-surface border-r border-border shadow-xl flex flex-col">
+                <div className="px-4 py-4 border-b border-border flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="h-9 w-9 rounded-[10px] bg-accent flex items-center justify-center text-accent-fg font-black font-display text-lg">Q</div>
+                    <div>
+                      <div className="font-extrabold tracking-tight text-2xl leading-none text-fg font-display">QWESIE TV</div>
+                      <div className="text-[11px] uppercase tracking-[0.12em] text-fg-muted font-display font-bold">Control</div>
+                    </div>
+                  </div>
+                  <button onClick={() => setMobileNavOpen(false)} className="rounded-[10px] p-2 text-fg-muted hover:text-fg hover:bg-surface-alt border border-border" aria-label="Close navigation"><X className="w-4 h-4" /></button>
+                </div>
+                <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+                  {visibleGroups.map((group) => (
+                    <div key={group.id}>
+                      <div className="px-2 mb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-fg-muted font-display">{group.label}</div>
+                      <div className="space-y-0.5">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const active = location.pathname === item.to || (item.to !== '/overview' && location.pathname.startsWith(item.to));
+                          return (
+                            <NavLink key={item.to} to={item.to} onClick={() => setMobileNavOpen(false)} className={cn('group flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm font-semibold transition-colors border focus:outline-none focus-visible:ring-2 focus-visible:ring-focus', active ? 'bg-accent-subtle text-fg border-accent/40' : 'text-fg-muted border-transparent hover:text-fg hover:bg-surface-alt hover:border-border')}>
+                              <Icon className="w-4 h-4 shrink-0" />
+                              <span className="truncate font-display text-[15px] tracking-wide">{item.label}</span>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </nav>
+                <div className="p-3 border-t border-border">
+                  <button onClick={async () => { await logout(); navigate('/login'); }} className="w-full rounded-[10px] border border-border px-3 py-2 text-xs font-semibold text-fg hover:bg-surface-alt">Sign out</button>
+                </div>
+              </div>
+            </div>
+          )}
         </header>
 
         <main className="flex-1 min-w-0 px-4 md:px-6 lg:px-8 py-5 bg-background overflow-x-hidden">
-          <div className="mx-auto w-full max-w-[1500px] min-w-0">
+          <div className="mx-auto w-full min-w-0">
             {/*
               The Suspense boundary lives INSIDE the shell so a suspending lazy
               page only replaces the content area. The header and sidebar stay
