@@ -238,6 +238,31 @@ export const PlayersPage: React.FC = () => {
     try { const res = await teamsApi.bulkPlayers(bulkTeam, { text: bulkText, dryRun: false }); notify.success(`Bulk: ${res.createdCount || 0} created`); setBulkText(''); qc.invalidateQueries({ queryKey: ['players'] }); } catch (e: any) { notify.error(e.message); }
   };
 
+  const bulkDeleteTeamPlayers = async () => {
+    if (!bulkTeam) return notify.error('Select a team');
+    const team = teams.find((t: any) => t.id === bulkTeam);
+    const list = players.filter((p: any) => p.teamId === bulkTeam);
+    if (list.length === 0) return notify.info('No players found for this team');
+    const label = team?.name || 'this team';
+    if (!confirm(`Delete ALL ${list.length} player(s) from ${label}? This cannot be undone.`)) return;
+    const typed = window.prompt(`Type DELETE to confirm removing ${list.length} player(s) from ${label}:`);
+    if (typed !== 'DELETE') return notify.info('Bulk delete cancelled');
+    setCleanupBusy(true);
+    const failed: string[] = [];
+    let deleted = 0;
+    for (const p of list) {
+      try { await playersApi.remove(p.id); deleted++; }
+      catch (e: any) { failed.push(`${p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || p.id?.slice(0, 8)}: ${e?.response?.data?.error?.message || e.message || 'failed'}`); }
+    }
+    setCleanupBusy(false);
+    setCleanupResult({ deleted, failed });
+    setCleanupSelected({});
+    await qc.invalidateQueries({ queryKey: ['players'] });
+    await qc.invalidateQueries({ queryKey: ['teams'] });
+    if (deleted) notify.success(`Deleted ${deleted} player(s) from ${label}`);
+    if (failed.length) notify.error(`${failed.length} player(s) could not be deleted`);
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Registry" title="Players" description="Manage player profiles, photos, jersey identities, and team assignments for rosters and statistics." actions={<Button variant="primary" onClick={() => { setEditing({}); setForm(emptyForm(teamFilter || '')); }}><Plus className="w-4 h-4" />Add Player</Button>} />
@@ -359,7 +384,11 @@ export const PlayersPage: React.FC = () => {
               <Label>Target team</Label>
               <Select value={bulkTeam} onChange={e => setBulkTeam(e.target.value)}><option value="">Select team</option>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>
               <Textarea value={bulkText} onChange={e => setBulkText(e.target.value)} className="h-28 text-xs font-mono" placeholder={`7, K. Mensah, OH\n12\tJ. Doe\tL`} />
-              <Button variant="secondary" onClick={bulkCreate}>Import to team</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" onClick={bulkCreate}>Import to team</Button>
+                <Button variant="danger" onClick={bulkDeleteTeamPlayers} isLoading={cleanupBusy} disabled={cleanupBusy || !bulkTeam}>Delete all players in team</Button>
+              </div>
+              <p className="text-[11px] text-fg-muted">Delete all players is permanent and may fail for players referenced by match history.</p>
             </div>
           </Card>
       </div>
