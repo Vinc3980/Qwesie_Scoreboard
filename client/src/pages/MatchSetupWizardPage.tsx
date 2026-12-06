@@ -19,6 +19,7 @@ import { useCurrentMatch } from '../contexts/CurrentMatchContext.js';
 import { parseBulkPlayerRows, categoryLabel, isCategoryCompatible, COMPETITION_CATEGORIES } from '@qwesie/shared';
 import { formatApiError } from '../utils/apiErrors.js';
 import { PlayerPickerCombobox } from '../components/roster/PlayerPickerCombobox.js';
+import { Modal } from '../components/ui/Modal.js';
 import {
   POSITIONS,
   autoNumberRows,
@@ -273,17 +274,14 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
           <Button variant="ghost" size="sm" onClick={() => onSelectAll(side)}>Select all</Button>
           <span className="text-xs text-fg-muted">Available {availablePlayers.length} of {(teamPlayers || []).length}</span>
         </div>
-        {showAddSeveral && (
-          <div className="border border-border rounded-lg p-3 bg-surface-sunken space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-sm font-semibold text-fg">Add several players</div>
-              <button type="button" className="text-xs text-fg-muted hover:text-fg" onClick={() => setShowAddSeveral(false)}>Close</button>
-            </div>
+        <Modal isOpen={showAddSeveral} onClose={() => setShowAddSeveral(false)} title="Add several players" maxWidthClass="max-w-2xl">
+          <div className="space-y-3">
             <Input placeholder="Search players..." value={addSeveralQuery} onChange={e => setAddSeveralQuery(e.target.value)} />
-            <div className="flex gap-2 flex-wrap">
+            <div className="flex gap-2 flex-wrap items-center">
               <Button size="sm" variant="outline" onClick={() => { const next = { ...addSeveralSelected }; filteredAddSeveral.forEach((p) => { next[p.id] = true; }); setAddSeveralSelected(next); }}>Select all remaining</Button>
               <Button size="sm" variant="ghost" onClick={() => setAddSeveralSelected({})}>Deselect all</Button>
               <Button size="sm" variant="secondary" onClick={addSelectedPlayers} disabled={Object.values(addSeveralSelected).filter(Boolean).length === 0}>Add selected players</Button>
+              <span className="text-xs text-fg-muted">{Object.values(addSeveralSelected).filter(Boolean).length} selected</span>
             </div>
             <div className="max-h-56 overflow-auto border border-border rounded-md bg-surface">
               {filteredAddSeveral.map((p) => {
@@ -301,7 +299,7 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
               {filteredAddSeveral.length === 0 && <div className="p-2 text-xs text-fg-muted">No available players.</div>}
             </div>
           </div>
-        )}
+        </Modal>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="rounded-lg border border-border p-3 space-y-2 bg-surface">
