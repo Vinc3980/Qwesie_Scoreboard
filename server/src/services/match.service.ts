@@ -122,19 +122,22 @@ export class MatchService {
     return null;
   }
 
-  private static async upsertOfficials(tx: Tx, matchId: string, referee1?: string, referee2?: string) {
-    const refs = [
-      referee1 != null ? { role: 'FIRST_REFEREE', name: String(referee1 || '').trim() } : null,
-      referee2 != null ? { role: 'SECOND_REFEREE', name: String(referee2 || '').trim() } : null,
-    ].filter(Boolean) as Array<{ role: string; name: string }>;
-    for (const r of refs) {
-      const existing = await tx.matchOfficial.findFirst({ where: { matchId, role: r.role } });
-      if (!r.name) {
+  private static async upsertOfficials(tx: Tx, matchId: string, referee1?: string, referee2?: string, extra?: Record<string, string | null | undefined>) {
+    const roleMap: Record<string, string | null | undefined> = {
+      FIRST_REFEREE: referee1,
+      SECOND_REFEREE: referee2,
+      ...(extra || {}),
+    };
+    for (const [role, raw] of Object.entries(roleMap)) {
+      if (raw === undefined) continue;
+      const name = String(raw || '').trim();
+      const existing = await tx.matchOfficial.findFirst({ where: { matchId, role } });
+      if (!name) {
         if (existing) await tx.matchOfficial.delete({ where: { id: existing.id } });
         continue;
       }
-      if (existing) await tx.matchOfficial.update({ where: { id: existing.id }, data: { fullName: r.name } });
-      else await tx.matchOfficial.create({ data: { matchId, role: r.role, fullName: r.name } });
+      if (existing) await tx.matchOfficial.update({ where: { id: existing.id }, data: { fullName: name } });
+      else await tx.matchOfficial.create({ data: { matchId, role, fullName: name } });
     }
   }
 
@@ -678,6 +681,10 @@ export class MatchService {
       venueType: m.venueType || null,
       referee1: firstRef,
       referee2: secondRef,
+      officials: officials
+        .filter((o:any) => String(o?.fullName || '').trim())
+        .map((o:any) => ({ role: String(o?.role || ''), name: String(o?.fullName || '').trim(), federation: o?.federation || null }))
+        .sort((a:any,b:any)=>String(a.role).localeCompare(String(b.role))),
       sets: m.sets.map((s: any) => ({ setNumber: s.setNumber, status: s.status, homePoints: s.homePoints, awayPoints: s.awayPoints, winnerSide: s.winnerSide })),
       teams: { A: teamSheet('HOME'), B: teamSheet('AWAY') },
     };
