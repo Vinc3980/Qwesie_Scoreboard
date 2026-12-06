@@ -797,15 +797,24 @@ export class MatchService {
   static async getRoster(matchId: string, sideParam: string) {
     const side = normalizeSideParam(sideParam);
     const roster = await prisma.matchRoster.findMany({ where: { matchId, side }, include: { player: true }, orderBy: [{ jerseyNumber: 'asc' }] });
-    return roster.map(r => ({
-      playerId: r.playerId,
-      jerseyNumber: r.jerseyNumber,
-      name: r.player?.displayName || `${r.player?.firstName || ''} ${r.player?.lastName || ''}`.trim(),
-      position: r.player?.position || null,
-      isCaptain: r.isCaptain,
-      isLibero: r.isLibero,
-      isActive: r.isActive,
-    }));
+    return roster.map(r => {
+      const p: any = r.player || {};
+      const photoUrl = resolveStoredUrl(p.photoKey) || resolveStoredUrl(p.photoUrl) || null;
+      const thumbUrl = resolveStoredUrl(p.thumbKey) || photoUrl;
+      return {
+        playerId: r.playerId,
+        jerseyNumber: r.jerseyNumber,
+        name: p?.displayName || `${p?.firstName || ''} ${p?.lastName || ''}`.trim(),
+        position: p?.position || null,
+        isCaptain: r.isCaptain,
+        isLibero: r.isLibero,
+        isActive: r.isActive,
+        photoUrl,
+        thumbUrl,
+        photoKey: p.photoKey || null,
+        thumbKey: p.thumbKey || null,
+      };
+    });
   }
 
   static async copyRosterFrom(matchId: string, sideParam: string, otherMatchId: string) {
