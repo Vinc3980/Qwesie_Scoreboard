@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePollingFallback } from '../hooks/useSocketHealthy.js';
 import { useNavigate, useParams, Link, useSearchParams } from 'react-router-dom';
@@ -46,6 +46,7 @@ type RosterEditorViewProps = {
   teamHasNoPlayers: boolean;
   teamColor?: string | null;
   teamTextColor?: string | null;
+  teamPlayers: any[];
   onLoadTeam: (side: 'A'|'B') => void;
   onMergeTeam: (side: 'A'|'B') => void;
   onCopyLast: (side: 'A'|'B') => void;
@@ -61,7 +62,7 @@ type RosterEditorViewProps = {
 };
 
 const RosterEditorView: React.FC<RosterEditorViewProps> = ({
-  side, rows, paste, setPaste, quick, setQuick, saving, issuesByRow, teamHasNoPlayers, teamColor, teamTextColor,
+  side, rows, paste, setPaste, quick, setQuick, saving, issuesByRow, teamHasNoPlayers, teamColor, teamTextColor, teamPlayers,
   onLoadTeam, onMergeTeam, onCopyLast, onSave, onAutoNumber, onUpdateCell, onKeyDownCell, onRemoveRow, onAddRow, onSelectAll, onImportPaste, onQuickAdd,
 }) => {
   const parsed = parseBulkPlayerRows(paste);
@@ -90,20 +91,25 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
 
   return (
     <Card className="h-full">
-      <CardHeader>
-        <CardTitle>{sideLabel(side)} Roster</CardTitle>
-        <div className="flex flex-wrap gap-2">
+      <div className="pb-3 mb-3 border-b border-border">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <CardTitle>{sideLabel(side)} Roster</CardTitle>
+            <p className="text-xs text-fg-muted mt-1">Pick team players per row or add guests manually.</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 mt-3">
           <Button variant="outline" size="sm" onClick={() => onLoadTeam(side)}>Replace from team</Button>
           <Button variant="outline" size="sm" onClick={() => onMergeTeam(side)}>Merge from team</Button>
           <Button variant="outline" size="sm" onClick={() => onAutoNumber(side)} disabled={needsJersey === 0}><Hash className="w-4 h-4" />Auto-number</Button>
           <Button variant="outline" size="sm" onClick={() => onCopyLast(side)}><Copy className="w-4 h-4" />Copy last match</Button>
           <Button variant="secondary" size="sm" onClick={() => onSave(side)} isLoading={saving} disabled={saving}>Save roster</Button>
         </div>
-      </CardHeader>
+      </div>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge variant={Object.keys(issuesByRow).length || validation.missingJerseyCount ? 'neutral' : 'success'}>{included} players</Badge>
-          <span className="text-fg-muted">{validation.liberos} libero â€¢ {validation.captains} captain</span>
+          <span className="text-fg-muted">{validation.liberos} libero • {validation.captains} captain</span>
           {needsJersey > 0 && <span className="text-warning inline-flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{needsJersey} need jersey numbers</span>}
           {included < 6 && <span className="text-warning inline-flex items-center gap-1"><AlertTriangle className="w-3 h-3" />Need at least 6 players</span>}
           {included > 16 && <span className="text-warning inline-flex items-center gap-1"><AlertTriangle className="w-3 h-3" />Max 16 players</span>}
@@ -151,17 +157,68 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
                         inputMode="numeric"
                       />
                     </td>
-                    <td className="p-2">
-                      <input
-                        data-side={side}
-                        data-col="name"
-                        value={r.name}
-                        onKeyDown={e => onKeyDownCell(e, side, r._key, 'name')}
-                        onChange={e => onUpdateCell(side, r._key, { name: e.target.value })}
-                        className={`w-full rounded border px-2 py-1 bg-surface-sunken text-fg ${(rowIssues.some(m => /name/i.test(m))) ? 'border-danger' : 'border-border-strong'}`}
-                        placeholder="Player name"
-                        aria-label={`Row ${rowIndex + 1} name`}
-                      />
+                    <td className="p-2 min-w-[220px]">
+                      <div className="space-y-1">
+                        <select
+                          className="w-full rounded border border-border-strong px-2 py-1 bg-surface-sunken text-fg text-xs"
+                          value={r.playerId || ''}
+                          onChange={e => {
+                            const pid = e.target.value;
+                            if (!pid) { onUpdateCell(side, r._key, { playerId: undefined }); return; }
+                            const p = (teamPlayers || []).find((tp) => tp.id === pid);
+                            if (!p) return;
+                            const usedByOther = rows.some(rr => rr._key !== r._key && rr.playerId === pid);
+                            if (usedByOther) return;
+                            const jersey = p.jerseyNumber === null || p.jerseyNumber === undefined || p.jerseyNumber === '' ? '' : String(p.jerseyNumber);
+                            const jerseyClash = jersey && rows.some(rr => rr._key !== r._key && rr.included && String(rr.jerseyNumber || '').trim() === jersey);
+                            const willCaptain = !!p.isCaptain;
+                            const captainClash = willCaptain && rows.some(rr => rr._key !== r._key && rr.included && rr.isCaptain);
+                            const willLibero = !!p.isLibero || p.position === 'L';
+                            const liberoClash = willLibero && rows.some(rr => rr._key !== r._key && rr.included && (rr.isLibero || rr.position === 'L'));
+                            onUpdateCell(side, r._key, {
+                              playerId: p.id,
+                              name: (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || r.name).trim(),
+                              position: p.position || r.position,
+                              jerseyNumber: jerseyClash ? '' : (jersey || r.jerseyNumber),
+                              isCaptain: captainClash ? false : willCaptain,
+                              isLibero: liberoClash ? r.isLibero : willLibero,
+                              photoUrl: p.photoUrl || null,
+                              thumbUrl: p.thumbUrl || p.photoUrl || null,
+                              photoKey: p.photoKey || null,
+                              thumbKey: p.thumbKey || null,
+                              included: true,
+                            });
+                          }}
+                          aria-label={`Row ${rowIndex + 1} player picker`}
+                        >
+                          <option value="">{r.playerId ? 'Unlink player (manual/guest)' : 'Select team player...'}</option>
+                          {(teamPlayers || []).map((p) => {
+                            const used = rows.some(rr => rr._key !== r._key && rr.playerId === p.id);
+                            const nm = (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || 'Unnamed').trim();
+                            const j = p.jerseyNumber == null ? '-' : p.jerseyNumber;
+                            const marks = [p.isCaptain ? 'C' : null, (p.isLibero || p.position === 'L') ? 'L' : null].filter(Boolean).join('/');
+                            return <option key={p.id} value={p.id} disabled={used}>{used ? '[In roster] ' : ''}#{j} {nm}{p.position ? ` (${p.position})` : ''}{marks ? ` ${marks}` : ''}</option>;
+                          })}
+                        </select>
+                        <div className="flex items-center gap-1">
+                          <input
+                            data-side={side}
+                            data-col="name"
+                            value={r.name}
+                            onKeyDown={e => onKeyDownCell(e, side, r._key, 'name')}
+                            onChange={e => onUpdateCell(side, r._key, { name: e.target.value, playerId: e.target.value === r.name ? r.playerId : undefined })}
+                            className={`w-full rounded border px-2 py-1 bg-surface-sunken text-fg ${(rowIssues.some(m => /name/i.test(m))) ? 'border-danger' : 'border-border-strong'}`}
+                            placeholder="Player name"
+                            aria-label={`Row ${rowIndex + 1} name`}
+                            readOnly={!!r.playerId}
+                            title={r.playerId ? 'Linked to team player. Use picker to unlink for manual editing.' : undefined}
+                          />
+                          {r.playerId ? (
+                            <button type="button" className="text-[10px] px-1.5 py-1 rounded border border-border text-fg-muted hover:text-fg" onClick={() => onUpdateCell(side, r._key, { playerId: undefined })} title="Unlink (make guest/manual)">Unlink</button>
+                          ) : (r.name.trim() ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-sunken border border-border text-fg-muted">Guest</span> : null)}
+                        </div>
+                        {r.playerId && <div className="text-[10px] text-success">Linked to team player</div>}
+                      </div>
                       {rowIssues.length > 0 && (
                         <div className="mt-1 space-y-0.5">
                           {rowIssues.map((msg, i) => <div key={i} className="text-xs text-danger">{msg}</div>)}
@@ -302,6 +359,8 @@ export const MatchSetupWizardPage: React.FC = () => {
   const poll = usePollingFallback(20_000);
   const matchesQ = useQuery({ queryKey: ['matches'], queryFn: matchApi.listMatches, refetchInterval: poll, staleTime: 10_000 });
   const matchQ = useQuery({ queryKey: ['match', matchId], queryFn: () => matchApi.getMatchById(matchId!), enabled: !!matchId, refetchInterval: poll, staleTime: 10_000 });
+  const homeTeamPlayersQ = useQuery({ queryKey: ['team-players', form.homeTeamId], queryFn: () => teamsApi.players(form.homeTeamId), enabled: !!form.homeTeamId, staleTime: 30000 });
+  const awayTeamPlayersQ = useQuery({ queryKey: ['team-players', form.awayTeamId], queryFn: () => teamsApi.players(form.awayTeamId), enabled: !!form.awayTeamId, staleTime: 30000 });
   const readinessQ = useQuery({ queryKey: ['readiness', matchId], queryFn: () => matchApi.getReadiness(matchId!), enabled: !!matchId, refetchInterval: poll, staleTime: 10_000 });
 
   useEffect(() => { if (routeMatchId) setMatchId(routeMatchId); }, [routeMatchId]);
@@ -676,7 +735,7 @@ export const MatchSetupWizardPage: React.FC = () => {
         {steps.map((s,i)=> (
           <button key={s} onClick={()=>setStep(i+1)} className={`px-3 py-2 rounded-lg text-sm font-semibold border focus:outline-none focus-visible:ring-2 focus-visible:ring-focus ${step===i+1?'bg-accent text-accent-fg border-accent':'bg-surface text-fg-muted border-border-strong hover:bg-surface-alt hover:text-fg'}`}>{i+1}. {s}</button>
         ))}
-        {saving && <span className="text-xs text-fg-muted self-center">Savingâ€¦</span>}
+        {saving && <span className="text-xs text-fg-muted self-center">Saving…</span>}
       </div>
 
       {step===1 && (
@@ -772,6 +831,7 @@ export const MatchSetupWizardPage: React.FC = () => {
             teamHasNoPlayers={teamHasNoPlayers.A}
             teamColor={teams.find((t:any)=>t.id===form.homeTeamId)?.primaryColor}
             teamTextColor={teams.find((t:any)=>t.id===form.homeTeamId)?.textColor}
+            teamPlayers={Array.isArray(homeTeamPlayersQ.data) ? homeTeamPlayersQ.data : []}
             onLoadTeam={(side)=>loadTeamRoster(side,'replace')}
             onMergeTeam={(side)=>loadTeamRoster(side,'merge')}
             onCopyLast={copyLastRoster}
@@ -795,6 +855,7 @@ export const MatchSetupWizardPage: React.FC = () => {
             teamHasNoPlayers={teamHasNoPlayers.B}
             teamColor={teams.find((t:any)=>t.id===form.awayTeamId)?.primaryColor}
             teamTextColor={teams.find((t:any)=>t.id===form.awayTeamId)?.textColor}
+            teamPlayers={Array.isArray(awayTeamPlayersQ.data) ? awayTeamPlayersQ.data : []}
             onLoadTeam={(side)=>loadTeamRoster(side,'replace')}
             onMergeTeam={(side)=>loadTeamRoster(side,'merge')}
             onCopyLast={copyLastRoster}

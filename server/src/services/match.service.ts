@@ -660,8 +660,11 @@ export class MatchService {
       };
     };
 
-    const firstRef = m.officials.find((o: any) => /1/.test(String(o.role)))?.fullName || m.officials[0]?.fullName || null;
-    const secondRef = m.officials.find((o: any) => /2/.test(String(o.role)))?.fullName || m.officials[1]?.fullName || null;
+    const officials = Array.isArray(m.officials) ? [...m.officials] : [];
+    const roleOf = (o: any) => String(o?.role || '').toUpperCase();
+    const nameOf = (o: any) => String(o?.fullName || '').trim();
+    const firstRef = nameOf(officials.find((o: any) => roleOf(o) === 'FIRST_REFEREE')) || '';
+    const secondRef = nameOf(officials.find((o: any) => roleOf(o) === 'SECOND_REFEREE')) || '';
     return {
       matchId: m.id,
       matchNumber: m.matchNumber || null,
