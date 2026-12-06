@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { SystemController } from '../controllers/system.controller.js';
 import { authenticate, requireRoles } from '../middleware/auth.js';
 

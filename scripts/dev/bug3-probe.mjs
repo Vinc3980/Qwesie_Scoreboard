@@ -1,4 +1,4 @@
-﻿// Dev probe (sanitized): observes broadcast scene auto-transition behavior over time.
+// Dev probe (sanitized): observes broadcast scene auto-transition behavior over time.
 // No hard-coded credentials/paths and does NOT mutate the database directly.
 //
 // Usage:

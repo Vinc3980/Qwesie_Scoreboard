@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { BroadcastController } from '../controllers/broadcast.controller.js';
 import { requireRoles } from '../middleware/auth.js';
 

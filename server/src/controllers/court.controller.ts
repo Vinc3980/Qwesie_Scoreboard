@@ -1,4 +1,4 @@
-﻿import { Request, Response, NextFunction } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database.js';
 import { normalizeCourt } from '../utils/court.js';
 import { broadcastCourtActiveChanged, broadcastCourtRenamed } from '../sockets/socketManager.js';

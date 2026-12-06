@@ -1,4 +1,4 @@
-﻿export type RotationSlot<T = string | number | null> = T;
+export type RotationSlot<T = string | number | null> = T;
 export type RotationLineup<T = string | number | null> = [T, T, T, T, T, T];
 
 export function normalizeRotationLineup<T>(slots: Array<T | null | undefined>): RotationLineup<T | null> {

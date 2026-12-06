@@ -30,7 +30,8 @@
     "test:e2e": "npm run test:e2e --workspace=client",
     "test:e2e:smoke": "npm run test:e2e --workspace=client -- --grep @smoke",
     "lint": "eslint client/src",
-    "verify": "npm run typecheck && npm run lint && npm run test && npm run build"
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "check:mojibake": "node scripts/check-mojibake.mjs"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",

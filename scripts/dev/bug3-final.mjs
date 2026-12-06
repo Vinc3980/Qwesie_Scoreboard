@@ -1,4 +1,4 @@
-﻿// Dev probe (sanitized): create a short match, run quick scoring/actions, and inspect
+// Dev probe (sanitized): create a short match, run quick scoring/actions, and inspect
 // broadcast scene transitions and final state. No hard-coded credentials/paths.
 //
 // Usage:

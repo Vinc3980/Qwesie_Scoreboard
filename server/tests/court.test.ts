@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { normalizeCourt, courtsMatch } from "../src/utils/court.js";
 
 describe("normalizeCourt", () => {

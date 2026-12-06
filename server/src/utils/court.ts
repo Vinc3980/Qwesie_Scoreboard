@@ -1,4 +1,4 @@
-﻿import { courtKey } from '@qwesie/shared';
+import { courtKey } from '@qwesie/shared';
 
 export function normalizeCourt(name: string | null | undefined): string {
   // Shared key: ignores case, "court" prefix, slashes, spaces, hyphens, punctuation.

@@ -1,4 +1,4 @@
-﻿export function courtSlug(name: string | null | undefined): string {
+export function courtSlug(name: string | null | undefined): string {
   const raw = String(name ?? '').trim().toLowerCase();
   if (!raw) return '';
   // Transliterate basic accented latin chars, then slugify.

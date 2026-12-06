@@ -54,6 +54,8 @@ jobs:
         run: npm run prisma:generate
       - name: Prisma migrate deploy
         run: npm --workspace=server exec prisma migrate deploy
+      - name: Mojibake/BOM check
+        run: npm run check:mojibake
       - name: Lint (hooks rules must be zero errors)
         run: npm run lint -- --quiet
       - name: Typecheck (shared, server, client)

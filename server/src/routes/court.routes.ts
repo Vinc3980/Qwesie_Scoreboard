@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import { CourtController } from '../controllers/court.controller.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 

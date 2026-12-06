@@ -1,4 +1,4 @@
-﻿# Final Regression Record
+# Final Regression Record
 
 Record of match-day regression verification for the current implementation state.
 

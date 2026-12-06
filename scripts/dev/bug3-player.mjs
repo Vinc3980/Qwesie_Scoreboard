@@ -1,4 +1,4 @@
-﻿// Dev probe (sanitized): exercises team/roster/lineup setup and player-attributed actions,
+// Dev probe (sanitized): exercises team/roster/lineup setup and player-attributed actions,
 // then prints match/analytics stats. No hard-coded credentials/paths.
 //
 // Usage:

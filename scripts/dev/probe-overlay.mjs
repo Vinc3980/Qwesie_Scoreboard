@@ -1,4 +1,4 @@
-﻿import { chromium } from '@playwright/test';
+import { chromium } from '@playwright/test';
 
 const base = process.env.BASE_URL || 'http://127.0.0.1:5173';
 const matchId = process.env.MATCH_ID || '';

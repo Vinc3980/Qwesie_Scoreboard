@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NotificationProvider } from './contexts/NotificationContext.js';
 import { AuthProvider } from './contexts/AuthContext.js';

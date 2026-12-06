@@ -18,6 +18,7 @@ import { loadSettings } from './SettingsPage.js';
 import { useCurrentMatch } from '../contexts/CurrentMatchContext.js';
 import { parseBulkPlayerRows, categoryLabel, isCategoryCompatible, COMPETITION_CATEGORIES } from '@qwesie/shared';
 import { formatApiError } from '../utils/apiErrors.js';
+import { PlayerPickerCombobox } from '../components/roster/PlayerPickerCombobox.js';
 import {
   POSITIONS,
   autoNumberRows,
@@ -66,6 +67,57 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
   onLoadTeam, onMergeTeam, onCopyLast, onSave, onAutoNumber, onUpdateCell, onKeyDownCell, onRemoveRow, onAddRow, onSelectAll, onImportPaste, onQuickAdd,
 }) => {
   const parsed = parseBulkPlayerRows(paste);
+  const [showAddSeveral, setShowAddSeveral] = useState(false);
+  const [addSeveralQuery, setAddSeveralQuery] = useState('');
+  const [addSeveralSelected, setAddSeveralSelected] = useState<Record<string, boolean>>({});
+  const usedIds = new Set(rows.filter(r => r.playerId).map(r => r.playerId as string));
+  const availablePlayers = (teamPlayers || []).filter((p: any) => !usedIds.has(p.id));
+  const filteredAddSeveral = availablePlayers.filter((p: any) => {
+    const q = addSeveralQuery.trim().toLowerCase();
+    if (!q) return true;
+    const name = (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || '').toLowerCase();
+    return name.includes(q) || String(p.jerseyNumber ?? '').includes(q);
+  });
+  const addSelectedPlayers = () => {
+    const selected = (teamPlayers || []).filter((p: any) => addSeveralSelected[p.id] && !usedIds.has(p.id));
+    if (selected.length === 0) return;
+    const mapped = selected.map((p: any) => {
+      const name = (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || '').trim();
+      const jersey = p.jerseyNumber === null || p.jerseyNumber === undefined || p.jerseyNumber === '' ? '' : String(p.jerseyNumber);
+      const jerseyClash = jersey && rows.some(rr => rr.included && String(rr.jerseyNumber || '').trim() === jersey);
+      return {
+        _key: p.id || Math.random().toString(36).slice(2),
+        playerId: p.id,
+        jerseyNumber: jerseyClash ? '' : jersey,
+        name,
+        position: p.position || '',
+        isCaptain: !!p.isCaptain,
+        isLibero: !!p.isLibero || p.position === 'L',
+        included: true,
+        photoUrl: p.photoUrl || null,
+        thumbUrl: p.thumbUrl || p.photoUrl || null,
+        photoKey: p.photoKey || null,
+        thumbKey: p.thumbKey || null,
+      } as RosterRow;
+    });
+    // append by replacing empty rows first
+    const next = [...rows];
+    for (const m of mapped) {
+      const emptyIdx = next.findIndex(r => !r.playerId && !String(r.name || '').trim() && !String(r.jerseyNumber || '').trim());
+      if (emptyIdx >= 0) next[emptyIdx] = { ...next[emptyIdx], ...m };
+      else next.push(m);
+    }
+    // update via onUpdateCell isn't enough; we need bulk set. Use onSelectAll hack? no.
+    // We'll set by calling a special onImportPaste-like path through a custom event: use window dispatch.
+    // Instead, expose by adding rows one by one using existing handlers: clear and rebuild via onAddRow/onUpdateCell impossible.
+    // Simpler: use a DOM-less approach by calling onQuickAdd-like? We'll just dispatch a custom event.
+    (window as any).__qwesieRosterBulkSet = (window as any).__qwesieRosterBulkSet || {};
+    (window as any).__qwesieRosterBulkSet[side] = next;
+    window.dispatchEvent(new CustomEvent('qwesie:roster-bulk-set', { detail: { side } }));
+    setShowAddSeveral(false);
+    setAddSeveralSelected({});
+    setAddSeveralQuery('');
+  };
   const uploadRowPhoto = async (key: string, file?: File) => {
     if (!file) return;
     const row = rows.find(r => r._key === key);
@@ -157,17 +209,17 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
                         inputMode="numeric"
                       />
                     </td>
-                    <td className="p-2 min-w-[220px]">
+                    <td className="p-2 min-w-[260px]">
                       <div className="space-y-1">
-                        <select
-                          className="w-full rounded border border-border-strong px-2 py-1 bg-surface-sunken text-fg text-xs"
-                          value={r.playerId || ''}
-                          onChange={e => {
-                            const pid = e.target.value;
-                            if (!pid) { onUpdateCell(side, r._key, { playerId: undefined }); return; }
-                            const p = (teamPlayers || []).find((tp) => tp.id === pid);
-                            if (!p) return;
-                            const usedByOther = rows.some(rr => rr._key !== r._key && rr.playerId === pid);
+                        <PlayerPickerCombobox
+                          players={(teamPlayers || []) as any}
+                          selectedPlayerId={r.playerId}
+                          usedPlayerIds={new Set(rows.filter(rr => rr._key !== r._key && rr.playerId).map(rr => rr.playerId as string))}
+                          valueName={r.name}
+                          onNameChange={(name) => onUpdateCell(side, r._key, { name, playerId: undefined })}
+                          onClear={() => onUpdateCell(side, r._key, { playerId: undefined })}
+                          onSelectPlayer={(p: any) => {
+                            const usedByOther = rows.some(rr => rr._key !== r._key && rr.playerId === p.id);
                             if (usedByOther) return;
                             const jersey = p.jerseyNumber === null || p.jerseyNumber === undefined || p.jerseyNumber === '' ? '' : String(p.jerseyNumber);
                             const jerseyClash = jersey && rows.some(rr => rr._key !== r._key && rr.included && String(rr.jerseyNumber || '').trim() === jersey);
@@ -189,35 +241,7 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
                               included: true,
                             });
                           }}
-                          aria-label={`Row ${rowIndex + 1} player picker`}
-                        >
-                          <option value="">{r.playerId ? 'Unlink player (manual/guest)' : 'Select team player...'}</option>
-                          {(teamPlayers || []).map((p) => {
-                            const used = rows.some(rr => rr._key !== r._key && rr.playerId === p.id);
-                            const nm = (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || 'Unnamed').trim();
-                            const j = p.jerseyNumber == null ? '-' : p.jerseyNumber;
-                            const marks = [p.isCaptain ? 'C' : null, (p.isLibero || p.position === 'L') ? 'L' : null].filter(Boolean).join('/');
-                            return <option key={p.id} value={p.id} disabled={used}>{used ? '[In roster] ' : ''}#{j} {nm}{p.position ? ` (${p.position})` : ''}{marks ? ` ${marks}` : ''}</option>;
-                          })}
-                        </select>
-                        <div className="flex items-center gap-1">
-                          <input
-                            data-side={side}
-                            data-col="name"
-                            value={r.name}
-                            onKeyDown={e => onKeyDownCell(e, side, r._key, 'name')}
-                            onChange={e => onUpdateCell(side, r._key, { name: e.target.value, playerId: e.target.value === r.name ? r.playerId : undefined })}
-                            className={`w-full rounded border px-2 py-1 bg-surface-sunken text-fg ${(rowIssues.some(m => /name/i.test(m))) ? 'border-danger' : 'border-border-strong'}`}
-                            placeholder="Player name"
-                            aria-label={`Row ${rowIndex + 1} name`}
-                            readOnly={!!r.playerId}
-                            title={r.playerId ? 'Linked to team player. Use picker to unlink for manual editing.' : undefined}
-                          />
-                          {r.playerId ? (
-                            <button type="button" className="text-[10px] px-1.5 py-1 rounded border border-border text-fg-muted hover:text-fg" onClick={() => onUpdateCell(side, r._key, { playerId: undefined })} title="Unlink (make guest/manual)">Unlink</button>
-                          ) : (r.name.trim() ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-sunken border border-border text-fg-muted">Guest</span> : null)}
-                        </div>
-                        {r.playerId && <div className="text-[10px] text-success">Linked to team player</div>}
+                        />
                       </div>
                       {rowIssues.length > 0 && (
                         <div className="mt-1 space-y-0.5">
@@ -239,7 +263,41 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
             </tbody>
           </table>
         </div>
-        <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => onAddRow(side)}>+ Add row</Button><Button variant="ghost" size="sm" onClick={() => onSelectAll(side)}>Select all</Button></div>
+        <div className="flex flex-wrap gap-2 items-center">
+          <Button variant="outline" size="sm" onClick={() => onAddRow(side)}>+ Add row</Button>
+          <Button variant="outline" size="sm" onClick={() => setShowAddSeveral(true)} disabled={availablePlayers.length === 0}>Add several</Button>
+          <Button variant="ghost" size="sm" onClick={() => onSelectAll(side)}>Select all</Button>
+          <span className="text-xs text-fg-muted">Available {availablePlayers.length} of {(teamPlayers || []).length}</span>
+        </div>
+        {showAddSeveral && (
+          <div className="border border-border rounded-lg p-3 bg-surface-sunken space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-fg">Add several players</div>
+              <button type="button" className="text-xs text-fg-muted hover:text-fg" onClick={() => setShowAddSeveral(false)}>Close</button>
+            </div>
+            <Input placeholder="Search players..." value={addSeveralQuery} onChange={e => setAddSeveralQuery(e.target.value)} />
+            <div className="flex gap-2 flex-wrap">
+              <Button size="sm" variant="outline" onClick={() => { const next = { ...addSeveralSelected }; filteredAddSeveral.forEach((p) => { next[p.id] = true; }); setAddSeveralSelected(next); }}>Select all remaining</Button>
+              <Button size="sm" variant="ghost" onClick={() => setAddSeveralSelected({})}>Deselect all</Button>
+              <Button size="sm" variant="secondary" onClick={addSelectedPlayers} disabled={Object.values(addSeveralSelected).filter(Boolean).length === 0}>Add selected players</Button>
+            </div>
+            <div className="max-h-56 overflow-auto border border-border rounded-md bg-surface">
+              {filteredAddSeveral.map((p) => {
+                const name = (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || 'Unnamed').trim();
+                return (
+                  <label key={p.id} className="flex items-center gap-2 px-2 py-1.5 border-b border-border/50 last:border-b-0 text-xs">
+                    <input type="checkbox" checked={!!addSeveralSelected[p.id]} onChange={e => setAddSeveralSelected(prev => ({ ...prev, [p.id]: e.target.checked }))} />
+                    <Avatar src={p.thumbUrl || p.photoUrl} name={name} size={24} />
+                    <span className="font-semibold w-8">#{p.jerseyNumber ?? '—'}</span>
+                    <span className="flex-1 min-w-0 truncate">{name}</span>
+                    <span className="text-fg-muted">{p.position || ''}</span>
+                  </label>
+                );
+              })}
+              {filteredAddSeveral.length === 0 && <div className="p-2 text-xs text-fg-muted">No available players.</div>}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="rounded-lg border border-border p-3 space-y-2 bg-surface">
@@ -336,6 +394,17 @@ export const MatchSetupWizardPage: React.FC = () => {
   );
 
   // When two teams are picked and no competition/division selected, auto-fill from a shared enrollment.
+  useEffect(() => {
+    const handler = (e: any) => {
+      const side = e?.detail?.side;
+      const rows = (window as any).__qwesieRosterBulkSet?.[side];
+      if (!Array.isArray(rows)) return;
+      if (side === 'A') setHomeRows(rows.length ? rows : [emptyRow()]);
+      if (side === 'B') setAwayRows(rows.length ? rows : [emptyRow()]);
+    };
+    window.addEventListener('qwesie:roster-bulk-set', handler as any);
+    return () => window.removeEventListener('qwesie:roster-bulk-set', handler as any);
+  }, []);
   useEffect(() => {
     if (!form.homeTeamId || !form.awayTeamId) return;
     if (form.competitionId && form.divisionId) return;
