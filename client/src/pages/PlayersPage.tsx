@@ -149,6 +149,47 @@ export const PlayersPage: React.FC = () => {
     } finally { setImportBusy(false); }
   };
 
+  const [cleanupSelected, setCleanupSelected] = useState<Record<string, boolean>>({});
+  const [cleanupResult, setCleanupResult] = useState<{ deleted: number; failed: string[] } | null>(null);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+
+  const normalizeName = (p: any) => String(p.displayName || [p.firstName, p.lastName].filter(Boolean).join(' ') || '').trim().toLowerCase().replace(/s+/g, ' ');
+
+  const duplicateGroups = useMemo(() => {
+    const groups = new Map<string, any[]>();
+    for (const p of players) {
+      const teamId = p.teamId || '';
+      const name = normalizeName(p);
+      const jersey = p.jerseyNumber == null ? '' : String(p.jerseyNumber);
+      if (!teamId || !name) continue;
+      // confirmed duplicate key: same team + normalized name + same jersey (jersey present)
+      // potential duplicate key: same team + normalized name + jersey missing on one side handled separately
+      const key = jersey ? `confirmed|${teamId}|${name}|${jersey}` : `potential|${teamId}|${name}|no-jersey`;
+      const arr = groups.get(key) || [];
+      arr.push(p);
+      groups.set(key, arr);
+    }
+    const out: any[] = [];
+    for (const [key, items] of groups.entries()) {
+      if (items.length < 2) continue;
+      const [kind] = key.split('|');
+      // score record to keep: has photo, has jersey, has displayName, earliest createdAt
+      const scored = [...items].sort((a,b) => {
+        const sa = (a.photoUrl||a.photoKey?2:0) + (a.jerseyNumber!=null?1:0) + (a.displayName?1:0);
+        const sb = (b.photoUrl||b.photoKey?2:0) + (b.jerseyNumber!=null?1:0) + (b.displayName?1:0);
+        if (sb !== sa) return sb - sa;
+        const ta = new Date(a.createdAt || 0).getTime();
+        const tb = new Date(b.createdAt || 0).getTime();
+        return ta - tb;
+      });
+      const keep = scored[0];
+      out.push({ key, kind, keepId: keep?.id, items: scored });
+    }
+    // sort confirmed first
+    out.sort((a,b)=> (a.kind===b.kind?0:(a.kind==='confirmed'?-1:1)));
+    return out;
+  }, [players]);
+
   const suspiciousPlayers = useMemo(() => {
     const byTeamJersey = new Map<string, number>();
     for (const p of players) { if (p.teamId && p.jerseyNumber != null) { const k = `${p.teamId}:${p.jerseyNumber}`; byTeamJersey.set(k, (byTeamJersey.get(k) || 0) + 1); } }
@@ -161,6 +202,36 @@ export const PlayersPage: React.FC = () => {
       return dupJersey || missingJersey || defaultName || lastEqFirst;
     });
   }, [players]);
+
+  const selectedCleanupIds = Object.keys(cleanupSelected).filter(id => cleanupSelected[id]);
+  const toggleCleanup = (id: string, v?: boolean) => setCleanupSelected(prev => ({ ...prev, [id]: typeof v === 'boolean' ? v : !prev[id] }));
+  const selectAllConfirmed = () => {
+    const next: Record<string, boolean> = { ...cleanupSelected };
+    for (const g of duplicateGroups) {
+      if (g.kind !== 'confirmed') continue;
+      for (const p of g.items) { if (p.id !== g.keepId) next[p.id] = true; }
+    }
+    setCleanupSelected(next);
+  };
+  const clearCleanupSelection = () => setCleanupSelected({});
+  const runBulkCleanup = async () => {
+    const ids = selectedCleanupIds;
+    if (ids.length === 0) return notify.error('Select duplicate records to remove');
+    if (!confirm(`Delete ${ids.length} selected duplicate record${ids.length === 1 ? '' : 's'}? This cannot be undone. Records referenced by matches/history may fail to delete.`)) return;
+    setCleanupBusy(true);
+    const failed: string[] = [];
+    let deleted = 0;
+    for (const id of ids) {
+      try { await playersApi.remove(id); deleted++; } catch (e: any) { failed.push(`${id.slice(0,8)}: ${e?.response?.data?.error?.message || e.message || 'failed'}`); }
+    }
+    setCleanupResult({ deleted, failed });
+    setCleanupBusy(false);
+    setCleanupSelected({});
+    await qc.invalidateQueries({ queryKey: ['players'] });
+    await qc.invalidateQueries({ queryKey: ['teams'] });
+    if (deleted) notify.success(`Deleted ${deleted} duplicate record${deleted === 1 ? '' : 's'}`);
+    if (failed.length) notify.error(`${failed.length} record${failed.length === 1 ? '' : 's'} could not be deleted`);
+  };
 
   const bulkCreate = async () => {
     if (!bulkTeam) return notify.error('Select a team');
@@ -179,29 +250,77 @@ export const PlayersPage: React.FC = () => {
               <Select value={teamFilter} onChange={e => setTeamFilter(e.target.value)} className="md:w-44"><option value="">All teams</option>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>
               <Button variant="outline" size="sm" onClick={exportCsv}><Download className="w-4 h-4" />CSV</Button>
               <Button variant="outline" size="sm" onClick={() => { setImportOpen(true); setImportTeamId(teamFilter || ''); }}><Upload className="w-4 h-4" />Import</Button>
-              <Button variant={showCleanup ? 'primary' : 'outline'} size="sm" onClick={() => setShowCleanup(v => !v)}><AlertTriangle className="w-4 h-4" />Cleanup {suspiciousPlayers.length ? `(${suspiciousPlayers.length})` : ''}</Button>
+              <Button variant={showCleanup ? 'primary' : 'outline'} size="sm" onClick={() => setShowCleanup(v => !v)}><AlertTriangle className="w-4 h-4" />Cleanup {duplicateGroups.length ? `(${duplicateGroups.length})` : (suspiciousPlayers.length ? `(${suspiciousPlayers.length})` : '')}</Button>
             </div>
           </CardHeader>
           {playersQ.isLoading && <div className="text-sm text-fg-subtle">Loading players...</div>}
           {playersQ.error && <div className="text-sm text-danger">{(playersQ.error as Error).message}</div>}
           {!playersQ.isLoading && players.length === 0 && <div className="text-sm text-fg-subtle py-10 text-center border border-dashed border-border rounded-xl">No players found. Add players or bulk paste to build rosters.</div>}
           {showCleanup && (
-            <div className="mb-4 border border-warning/40 bg-warning/5 rounded-xl p-3">
-              <div className="text-sm font-semibold text-fg mb-2">Suspicious players ({suspiciousPlayers.length})</div>
-              <div className="text-xs text-fg-muted mb-2">Default "Player Name", missing/null jersey, last name equal to first name, or duplicate jerseys in same team.</div>
-              <div className="space-y-1 max-h-56 overflow-auto">
-                {suspiciousPlayers.map((p: any) => {
-                  const name = `${p.firstName || ''} ${p.lastName || ''}`.trim() || '(unnamed)';
-                  const team = p.team || teams.find((t: any) => t.id === p.teamId);
-                  return (
-                    <div key={p.id} className="flex items-center gap-2 text-xs border-b border-border/60 py-1">
-                      <span className="min-w-0 flex-1 truncate">{name} · #{p.jerseyNumber ?? '—'} · {team?.shortName || team?.name || 'No team'}</span>
-                      <Button size="sm" variant="secondary" onClick={() => openEdit(p)}>Edit</Button>
-                      <Button size="sm" variant="danger" onClick={() => { if (confirm('Delete player?')) delMut.mutate(p.id); }}>Delete</Button>
+            <div className="mb-4 border border-warning/40 bg-warning/5 rounded-xl p-3 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 justify-between">
+                <div>
+                  <div className="text-sm font-semibold text-fg">Duplicate cleanup ({duplicateGroups.length} group{duplicateGroups.length === 1 ? '' : 's'})</div>
+                  <div className="text-xs text-fg-muted">Confirmed = same team + normalized name + same jersey. Potential = same team + normalized name but missing jersey (review manually). Keep is preselected (photo/jersey/name/oldest).</div>
+                </div>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <span className="text-xs text-fg-muted">Selected: {selectedCleanupIds.length}</span>
+                  <Button size="sm" variant="outline" onClick={selectAllConfirmed}>Select all confirmed duplicates</Button>
+                  <Button size="sm" variant="outline" onClick={clearCleanupSelection}>Clear</Button>
+                  <Button size="sm" variant="danger" onClick={runBulkCleanup} isLoading={cleanupBusy} disabled={cleanupBusy || selectedCleanupIds.length===0}>Delete selected</Button>
+                </div>
+              </div>
+              {cleanupResult && (
+                <div className="text-xs rounded border border-border bg-surface p-2">
+                  <div className="font-semibold text-fg">Cleanup result</div>
+                  <div>Deleted: {cleanupResult.deleted}</div>
+                  {cleanupResult.failed.length > 0 && <div className="text-danger mt-1">Failed: {cleanupResult.failed.join(' | ')}</div>}
+                </div>
+              )}
+              <div className="space-y-2 max-h-72 overflow-auto">
+                {duplicateGroups.map((g: any) => (
+                  <div key={g.key} className="border border-border rounded-lg p-2 bg-surface">
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className={g.kind === 'confirmed' ? 'text-[10px] px-2 py-0.5 rounded-full bg-danger/10 text-danger border border-danger/20' : 'text-[10px] px-2 py-0.5 rounded-full bg-warning/10 text-warning border border-warning/20'}>{g.kind === 'confirmed' ? 'Confirmed duplicate' : 'Potential duplicate (review)'}</span>
+                      <span className="text-xs text-fg-muted">{g.items.length} records</span>
                     </div>
-                  );
-                })}
-                {suspiciousPlayers.length === 0 && <div className="text-xs text-fg-subtle">No suspicious players found.</div>}
+                    <div className="space-y-1">
+                      {g.items.map((p: any) => {
+                        const name = `${p.firstName || ''} ${p.lastName || ''}`.trim() || p.displayName || '(unnamed)';
+                        const team = p.team || teams.find((t: any) => t.id === p.teamId);
+                        const keep = p.id === g.keepId;
+                        return (
+                          <div key={p.id} className="flex items-center gap-2 text-xs border-b border-border/60 py-1 last:border-b-0">
+                            <input type="checkbox" checked={!!cleanupSelected[p.id]} disabled={keep} onChange={(e)=>toggleCleanup(p.id, e.target.checked)} />
+                            <Avatar src={p.thumbUrl || p.photoUrl} name={name} size={26} />
+                            <span className="min-w-0 flex-1 truncate">{name} · #{p.jerseyNumber ?? '—'} · {team?.shortName || team?.name || 'No team'} · {p.position || '—'}</span>
+                            {keep ? <span className="text-[10px] px-1.5 py-0.5 rounded bg-success/10 text-success border border-success/20">Keep</span> : <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-sunken text-fg-muted border border-border">Duplicate</span>}
+                            <Button size="sm" variant="secondary" onClick={() => openEdit(p)}>Edit</Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+                {duplicateGroups.length === 0 && <div className="text-xs text-fg-subtle">No duplicate groups found.</div>}
+              </div>
+              <div className="border-t border-border pt-2">
+                <div className="text-xs font-semibold text-fg mb-1">Suspicious records ({suspiciousPlayers.length})</div>
+                <div className="text-xs text-fg-muted mb-2">Missing/null jersey, default "Player Name", or last name equal to first name.</div>
+                <div className="space-y-1 max-h-40 overflow-auto">
+                  {suspiciousPlayers.map((p: any) => {
+                    const name = `${p.firstName || ''} ${p.lastName || ''}`.trim() || '(unnamed)';
+                    const team = p.team || teams.find((t: any) => t.id === p.teamId);
+                    return (
+                      <div key={p.id} className="flex items-center gap-2 text-xs border-b border-border/60 py-1">
+                        <span className="min-w-0 flex-1 truncate">{name} · #{p.jerseyNumber ?? '—'} · {team?.shortName || team?.name || 'No team'}</span>
+                        <Button size="sm" variant="secondary" onClick={() => openEdit(p)}>Edit</Button>
+                        <Button size="sm" variant="danger" onClick={() => { if (confirm('Delete player?')) delMut.mutate(p.id); }}>Delete</Button>
+                      </div>
+                    );
+                  })}
+                  {suspiciousPlayers.length === 0 && <div className="text-xs text-fg-subtle">No suspicious players found.</div>}
+                </div>
               </div>
             </div>
           )}

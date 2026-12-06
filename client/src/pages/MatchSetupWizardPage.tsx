@@ -47,6 +47,7 @@ type RosterEditorViewProps = {
   teamColor?: string | null;
   teamTextColor?: string | null;
   onLoadTeam: (side: 'A'|'B') => void;
+  onMergeTeam: (side: 'A'|'B') => void;
   onCopyLast: (side: 'A'|'B') => void;
   onSave: (side: 'A'|'B') => void;
   onAutoNumber: (side: 'A'|'B') => void;
@@ -61,7 +62,7 @@ type RosterEditorViewProps = {
 
 const RosterEditorView: React.FC<RosterEditorViewProps> = ({
   side, rows, paste, setPaste, quick, setQuick, saving, issuesByRow, teamHasNoPlayers, teamColor, teamTextColor,
-  onLoadTeam, onCopyLast, onSave, onAutoNumber, onUpdateCell, onKeyDownCell, onRemoveRow, onAddRow, onSelectAll, onImportPaste, onQuickAdd,
+  onLoadTeam, onMergeTeam, onCopyLast, onSave, onAutoNumber, onUpdateCell, onKeyDownCell, onRemoveRow, onAddRow, onSelectAll, onImportPaste, onQuickAdd,
 }) => {
   const parsed = parseBulkPlayerRows(paste);
   const uploadRowPhoto = async (key: string, file?: File) => {
@@ -92,7 +93,8 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
       <CardHeader>
         <CardTitle>{sideLabel(side)} Roster</CardTitle>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => onLoadTeam(side)}>Pre-fill from team</Button>
+          <Button variant="outline" size="sm" onClick={() => onLoadTeam(side)}>Replace from team</Button>
+          <Button variant="outline" size="sm" onClick={() => onMergeTeam(side)}>Merge from team</Button>
           <Button variant="outline" size="sm" onClick={() => onAutoNumber(side)} disabled={needsJersey === 0}><Hash className="w-4 h-4" />Auto-number</Button>
           <Button variant="outline" size="sm" onClick={() => onCopyLast(side)}><Copy className="w-4 h-4" />Copy last match</Button>
           <Button variant="secondary" size="sm" onClick={() => onSave(side)} isLoading={saving} disabled={saving}>Save roster</Button>
@@ -451,7 +453,7 @@ export const MatchSetupWizardPage: React.FC = () => {
     return result.length ? result : [emptyRow()];
   };
 
-  const loadTeamRoster = async (side: 'A'|'B') => {
+  const loadTeamRoster = async (side: 'A'|'B', mode: 'replace' | 'merge' = 'replace') => {
     const teamId = side === 'A' ? form.homeTeamId : form.awayTeamId;
     if (!teamId) return notify.error('Select a team first');
     try {
@@ -468,25 +470,34 @@ export const MatchSetupWizardPage: React.FC = () => {
       const existingCount = meaningfulRowCount(current);
 
       let nextRows = teamRows;
-      if (existingCount > 0) {
-        const replace = window.confirm(`Replace ${existingCount} existing roster row${existingCount === 1 ? '' : 's'} with ${teamRows.length} player${teamRows.length === 1 ? '' : 's'} from this team?\n\nClick OK to replace.\nClick Cancel to merge by player.`);
-        if (!replace) nextRows = mergeTeamRows(current, teamRows);
+      if (mode === 'merge' && existingCount > 0) {
+        nextRows = mergeTeamRows(current, teamRows);
+      } else {
+        // replace: only incoming team rows
+        nextRows = teamRows;
       }
 
       if (side === 'A') setHomeRows(nextRows.length ? nextRows : [emptyRow()]); else setAwayRows(nextRows.length ? nextRows : [emptyRow()]);
       const needJersey = nextRows.filter(r => r.included && !isValidJersey(parseJersey(r.jerseyNumber))).length;
-      notify.success(`Loaded ${teamRows.length} player${teamRows.length === 1 ? '' : 's'}${needJersey ? ` (${needJersey} need jersey number${needJersey === 1 ? '' : 's'})` : ''}`);
+      notify.success(`${mode === 'merge' ? 'Merged' : 'Replaced with'} ${teamRows.length} team player${teamRows.length === 1 ? '' : 's'}${needJersey ? ` (${needJersey} need jersey number${needJersey === 1 ? '' : 's'})` : ''}`);
     } catch (e: any) {
       notify.error(formatApiError(e));
     }
   };
 
   const copyLastRoster = async (side: 'A'|'B') => {
-    if (!matchId) return notify.error('Save draft first');
-    const others = (matchesQ.data || []).filter((m: any) => m.id !== matchId);
-    const other = others[0];
-    if (!other) return notify.error('No previous match to copy from');
-    try { await rosterApi.copyFrom(matchId, side, other.id); const r = await rosterApi.get(matchId, side); applyRosterRows(side, r); notify.success('Roster copied from last match'); qc.invalidateQueries({queryKey:['readiness',matchId]}); } catch(e:any){ notify.error(formatApiError(e)); }
+    try {
+      const id = await ensureDraft({ navigateAfter: false });
+      const source = window.prompt('Enter source match ID to copy this team roster from:');
+      if (!source?.trim()) return;
+      await rosterApi.copyFrom(id, side, source.trim());
+      const r = await rosterApi.get(id, side);
+      if (r) applyRosterRows(side, r);
+      notify.success(`${sideLabel(side)} roster copied`);
+      qc.invalidateQueries({ queryKey: ['readiness', id] });
+    } catch (e: any) {
+      notify.error(formatApiError(e, { sideLabel: sideLabel(side) }));
+    }
   };
 
   const saveRoster = async (side: 'A'|'B', opts?: { skipNavigate?: boolean }) => {
@@ -761,7 +772,8 @@ export const MatchSetupWizardPage: React.FC = () => {
             teamHasNoPlayers={teamHasNoPlayers.A}
             teamColor={teams.find((t:any)=>t.id===form.homeTeamId)?.primaryColor}
             teamTextColor={teams.find((t:any)=>t.id===form.homeTeamId)?.textColor}
-            onLoadTeam={loadTeamRoster}
+            onLoadTeam={(side)=>loadTeamRoster(side,'replace')}
+            onMergeTeam={(side)=>loadTeamRoster(side,'merge')}
             onCopyLast={copyLastRoster}
             onSave={saveRoster}
             onAutoNumber={autoNumber}
@@ -783,7 +795,8 @@ export const MatchSetupWizardPage: React.FC = () => {
             teamHasNoPlayers={teamHasNoPlayers.B}
             teamColor={teams.find((t:any)=>t.id===form.awayTeamId)?.primaryColor}
             teamTextColor={teams.find((t:any)=>t.id===form.awayTeamId)?.textColor}
-            onLoadTeam={loadTeamRoster}
+            onLoadTeam={(side)=>loadTeamRoster(side,'replace')}
+            onMergeTeam={(side)=>loadTeamRoster(side,'merge')}
             onCopyLast={copyLastRoster}
             onSave={saveRoster}
             onAutoNumber={autoNumber}
