@@ -20,6 +20,7 @@ import { parseBulkPlayerRows, categoryLabel, isCategoryCompatible, COMPETITION_C
 import { formatApiError } from '../utils/apiErrors.js';
 import { PlayerPickerCombobox } from '../components/roster/PlayerPickerCombobox.js';
 import { Modal } from '../components/ui/Modal.js';
+import { ImageUpload } from '../components/ui/ImageUpload.js';
 import {
   POSITIONS,
   autoNumberRows,
@@ -335,6 +336,9 @@ export const MatchSetupWizardPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [savingRoster, setSavingRoster] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
   const [savingLineup, setSavingLineup] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
+  const [createPlayerOpen, setCreatePlayerOpen] = useState<{ side: 'A' | 'B'; rowKey: string; name: string } | null>(null);
+  const [newPlayer, setNewPlayer] = useState<any>({ firstName: '', lastName: '', jerseyNumber: '', position: '', isCaptain: false, isLibero: false, photo: null });
+  const [creatingPlayer, setCreatingPlayer] = useState(false);
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [teamHasNoPlayers, setTeamHasNoPlayers] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
   const [rowIssues, setRowIssues] = useState<{ A: RowIssueMap; B: RowIssueMap }>({ A: {}, B: {} });
@@ -619,15 +623,43 @@ export const MatchSetupWizardPage: React.FC = () => {
     const teamId = side === 'A' ? form.homeTeamId : form.awayTeamId;
     if (!teamId) return notify.error('Select a team first');
     const parts = name.trim().split(/\s+/).filter(Boolean);
-    if (parts.length < 2) return notify.error('Enter first and last name to create a team player');
-    const firstName = parts[0];
-    const lastName = parts.slice(1).join(' ');
-    const jerseyRaw = window.prompt('Jersey number (optional, 0-99):', '');
-    if (jerseyRaw === null) return;
-    const jersey = jerseyRaw.trim() === '' ? undefined : Number(jerseyRaw.trim());
+    setNewPlayer({
+      firstName: parts[0] || '',
+      lastName: parts.slice(1).join(' ') || '',
+      jerseyNumber: '',
+      position: '',
+      isCaptain: false,
+      isLibero: false,
+      photo: null,
+    });
+    setCreatePlayerOpen({ side, rowKey, name });
+  };
+
+  const submitCreateTeamPlayer = async () => {
+    if (!createPlayerOpen) return;
+    const side = createPlayerOpen.side;
+    const rowKey = createPlayerOpen.rowKey;
+    const teamId = side === 'A' ? form.homeTeamId : form.awayTeamId;
+    if (!teamId) return notify.error('Select a team first');
+    const firstName = String(newPlayer.firstName || '').trim();
+    const lastName = String(newPlayer.lastName || '').trim();
+    if (!firstName || !lastName) return notify.error('First and last name are required');
+    const jersey = String(newPlayer.jerseyNumber || '').trim() === '' ? undefined : Number(newPlayer.jerseyNumber);
     if (jersey !== undefined && (!Number.isInteger(jersey) || jersey < 0 || jersey > 99)) return notify.error('Jersey must be 0-99');
+    setCreatingPlayer(true);
     try {
-      const created = await playersApi.create({ teamId, firstName, lastName, jerseyNumber: jersey } as any);
+      const created = await playersApi.create({
+        teamId,
+        firstName,
+        lastName,
+        jerseyNumber: jersey,
+        position: newPlayer.position || undefined,
+        isCaptain: !!newPlayer.isCaptain,
+        isLibero: !!newPlayer.isLibero,
+        photoKey: newPlayer.photo?.key || null,
+        thumbKey: newPlayer.photo?.thumbKey || null,
+        photoUrl: newPlayer.photo?.key ? null : (newPlayer.photo?.url || null),
+      } as any);
       qc.invalidateQueries({ queryKey: ['team-players', teamId] });
       qc.invalidateQueries({ queryKey: ['players'] });
       const p: any = created;
@@ -637,20 +669,25 @@ export const MatchSetupWizardPage: React.FC = () => {
         const jerseyStr = p.jerseyNumber === null || p.jerseyNumber === undefined ? '' : String(p.jerseyNumber);
         const patch = {
           playerId: p.id,
-          name: (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || name).trim(),
+          name: (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || `${firstName} ${lastName}`).trim(),
           jerseyNumber: jerseyStr,
-          position: p.position || '',
-          photoUrl: p.photoUrl || null,
-          thumbUrl: p.thumbUrl || p.photoUrl || null,
-          photoKey: p.photoKey || null,
-          thumbKey: p.thumbKey || null,
+          position: p.position || newPlayer.position || '',
+          isCaptain: !!p.isCaptain,
+          isLibero: !!p.isLibero,
+          photoUrl: p.photoUrl || newPlayer.photo?.url || null,
+          thumbUrl: p.thumbUrl || newPlayer.photo?.thumbUrl || p.photoUrl || newPlayer.photo?.url || null,
+          photoKey: p.photoKey || newPlayer.photo?.key || null,
+          thumbKey: p.thumbKey || newPlayer.photo?.thumbKey || null,
           included: true,
         };
         setRowsFor(side, rs => rs.map(r => r._key === rowKey ? { ...r, ...patch } : r));
       }
       notify.success('Player created and linked');
+      setCreatePlayerOpen(null);
     } catch (e: any) {
       notify.error(formatApiError(e));
+    } finally {
+      setCreatingPlayer(false);
     }
   };
 
@@ -1070,6 +1107,36 @@ export const MatchSetupWizardPage: React.FC = () => {
           <Button variant="primary" onClick={()=>setStep(s=>Math.min(5,s+1))} disabled={step===5}>Next<ChevronRight className="w-4 h-4"/></Button>
         </div>
       </div>
+      <Modal isOpen={!!createPlayerOpen} onClose={() => { if (!creatingPlayer) setCreatePlayerOpen(null); }} title="Create team player">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label>First name</Label><Input value={newPlayer.firstName} onChange={e => setNewPlayer({ ...newPlayer, firstName: e.target.value })} /></div>
+            <div><Label>Last name</Label><Input value={newPlayer.lastName} onChange={e => setNewPlayer({ ...newPlayer, lastName: e.target.value })} /></div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label>Jersey number</Label><Input type="number" value={newPlayer.jerseyNumber} onChange={e => setNewPlayer({ ...newPlayer, jerseyNumber: e.target.value })} /></div>
+            <div>
+              <Label>Position</Label>
+              <Select value={newPlayer.position} onChange={e => setNewPlayer({ ...newPlayer, position: e.target.value, isLibero: e.target.value === 'L' ? true : newPlayer.isLibero })}>
+                <option value="">Select</option>
+                {POSITIONS.map(p => <option key={p} value={p}>{p}</option>)}
+              </Select>
+            </div>
+          </div>
+          <div className="flex gap-4 text-sm">
+            <label className="inline-flex items-center gap-2"><input type="checkbox" checked={!!newPlayer.isCaptain} onChange={e => setNewPlayer({ ...newPlayer, isCaptain: e.target.checked })} /> Captain</label>
+            <label className="inline-flex items-center gap-2"><input type="checkbox" checked={!!newPlayer.isLibero} onChange={e => setNewPlayer({ ...newPlayer, isLibero: e.target.checked })} /> Libero</label>
+          </div>
+          <div>
+            <Label>Photo</Label>
+            <ImageUpload label="Player photo" value={newPlayer.photo} onChange={(photo) => setNewPlayer({ ...newPlayer, photo })} scope="player-photo" aspect={1} previewShape="square" />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setCreatePlayerOpen(null)} disabled={creatingPlayer}>Cancel</Button>
+            <Button variant="primary" onClick={submitCreateTeamPlayer} isLoading={creatingPlayer}>Save Player</Button>
+          </div>
+        </div>
+      </Modal>
       <OutputsPanel open={outputsOpen} onClose={()=>setOutputsOpen(false)} matchId={matchId} court={form.court} />
       <CourtConflictDialog
         open={!!conflict}
