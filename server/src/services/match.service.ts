@@ -794,7 +794,9 @@ export class MatchService {
       await this.bumpRevision(tx, matchId);
     });
     invalidateMatchState(matchId);
-    return this.getMatchState(matchId, { force: true });
+    const state = await this.getMatchState(matchId, { force: true });
+    void broadcastMatchState(state as any).catch(() => {});
+    return state;
   }
 
   static async getRoster(matchId: string, sideParam: string) {
@@ -829,7 +831,9 @@ export class MatchService {
   }
 
   static async setLineup(matchId: string, sideParam: string, setNumber: number, input: { players: Array<{ rotationPos: number; playerId?: string; jerseyNumber?: number }>; liberoId?: string | null }) {
-    return withMatchWrite(matchId, () => this.setLineupInner(matchId, sideParam, setNumber, input));
+    const state = await withMatchWrite(matchId, () => this.setLineupInner(matchId, sideParam, setNumber, input));
+    void broadcastMatchState(state as any).catch(() => {});
+    return state;
   }
   private static async setLineupInner(matchId: string, sideParam: string, setNumber: number, input: { players: Array<{ rotationPos: number; playerId?: string; jerseyNumber?: number }>; liberoId?: string | null }) {
     const side = normalizeSideParam(sideParam);
