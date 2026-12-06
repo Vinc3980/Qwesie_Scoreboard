@@ -137,6 +137,10 @@ function toMutationResult(res: { data: ApiResponse<MatchState> }): MutationResul
 }
 
 export const matchApi = {
+  officialSuggestions: async (q?: string): Promise<string[]> => {
+    const res = await apiClient.get<ApiResponse<string[]>>(`/matches/officials/suggestions${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    return res.data.data || [];
+  },
   listMatches: async (): Promise<MatchState[]> => {
     const res = await apiClient.get<ApiResponse<MatchState[]>>('/matches');
     return res.data.data;

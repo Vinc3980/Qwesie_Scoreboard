@@ -369,7 +369,7 @@ export const MatchSetupWizardPage: React.FC = () => {
       setsToPlay,
       setPoints,
       tiebreakByTotalPoints: s.tiebreakByTotalPoints !== false,
-      referee1: '', referee2: '', homeTeamId: '', awayTeamId: ''
+      referee1: '', referee2: '', scorer: '', assistantScorer: '', lineJudge1: '', lineJudge2: '', lineJudge3: '', lineJudge4: '', commissioner: '', homeTeamId: '', awayTeamId: ''
     };
   });
   const [homeRows, setHomeRows] = useState<RosterRow[]>([emptyRow(), emptyRow(), emptyRow(), emptyRow(), emptyRow(), emptyRow()]);
@@ -436,6 +436,7 @@ export const MatchSetupWizardPage: React.FC = () => {
   const matchQ = useQuery({ queryKey: ['match', matchId], queryFn: () => matchApi.getMatchById(matchId!), enabled: !!matchId, refetchInterval: poll, staleTime: 10_000 });
   const homeTeamPlayersQ = useQuery({ queryKey: ['team-players', form.homeTeamId], queryFn: () => teamsApi.players(form.homeTeamId), enabled: !!form.homeTeamId, staleTime: 30000 });
   const awayTeamPlayersQ = useQuery({ queryKey: ['team-players', form.awayTeamId], queryFn: () => teamsApi.players(form.awayTeamId), enabled: !!form.awayTeamId, staleTime: 30000 });
+  const officialSuggestionsQ = useQuery({ queryKey: ['official-suggestions'], queryFn: () => matchApi.officialSuggestions(), staleTime: 60000 });
   const readinessQ = useQuery({ queryKey: ['readiness', matchId], queryFn: () => matchApi.getReadiness(matchId!), enabled: !!matchId, refetchInterval: poll, staleTime: 10_000 });
 
   useEffect(() => { if (routeMatchId) setMatchId(routeMatchId); }, [routeMatchId]);
@@ -448,6 +449,13 @@ export const MatchSetupWizardPage: React.FC = () => {
       competitionId: m.competitionId || '', tournamentId: m.tournamentId || '', division: m.division || '', divisionId: (m as any).divisionId || '', court: m.court || '', venueType: m.venueType || 'INDOOR',
       scheduledAt: m.scheduledAt ? String(m.scheduledAt).slice(0,16) : (m.match_date ? `${m.match_date}T00:00` : ''),
       match_no: m.match_no || '', ruleset: m.ruleset || f.ruleset, referee1: m.referee1 || '', referee2: m.referee2 || '',
+        scorer: (m.officials || []).find((o:any)=>o.role==='SCORER')?.name || '',
+        assistantScorer: (m.officials || []).find((o:any)=>o.role==='ASSISTANT_SCORER')?.name || '',
+        lineJudge1: (m.officials || []).find((o:any)=>o.role==='LINE_JUDGE_1')?.name || '',
+        lineJudge2: (m.officials || []).find((o:any)=>o.role==='LINE_JUDGE_2')?.name || '',
+        lineJudge3: (m.officials || []).find((o:any)=>o.role==='LINE_JUDGE_3')?.name || '',
+        lineJudge4: (m.officials || []).find((o:any)=>o.role==='LINE_JUDGE_4')?.name || '',
+        commissioner: (m.officials || []).find((o:any)=>o.role==='COMMISSIONER')?.name || '',
       homeTeamId: m.teams?.A?.id || '', awayTeamId: m.teams?.B?.id || '',
       bestOfSets: m.rules?.bestOfSets ?? f.bestOfSets, setsToWin: m.rules?.setsToWin ?? f.setsToWin, regularSetPoints: m.rules?.regularSetPoints ?? f.regularSetPoints,
       finalSetPoints: m.rules?.finalSetPoints ?? f.finalSetPoints, minPointDifference: m.rules?.minPointDifference ?? f.minPointDifference, timeoutsPerSet: m.rules?.timeoutsPerSet ?? f.timeoutsPerSet, substitutionsPerSet: m.rules?.substitutionsPerSet ?? f.substitutionsPerSet, confirmSetEnd: m.rules?.confirmSetEnd !== false,
@@ -538,6 +546,17 @@ export const MatchSetupWizardPage: React.FC = () => {
         tiebreakByTotalPoints: form.tiebreakByTotalPoints !== false,
       } : {}),
       referee1: form.referee1, referee2: form.referee2,
+      officials: [
+        { role: 'FIRST_REFEREE', name: form.referee1 || '' },
+        { role: 'SECOND_REFEREE', name: form.referee2 || '' },
+        { role: 'SCORER', name: form.scorer || '' },
+        { role: 'ASSISTANT_SCORER', name: form.assistantScorer || '' },
+        { role: 'LINE_JUDGE_1', name: form.lineJudge1 || '' },
+        { role: 'LINE_JUDGE_2', name: form.lineJudge2 || '' },
+        { role: 'LINE_JUDGE_3', name: form.lineJudge3 || '' },
+        { role: 'LINE_JUDGE_4', name: form.lineJudge4 || '' },
+        { role: 'COMMISSIONER', name: form.commissioner || '' },
+      ],
     } as any);
     const newId: string = String(created?.id || '');
     const matchNo = created?.match_no || (created as any)?.matchNumber || form.match_no || 'new';
@@ -940,8 +959,23 @@ export const MatchSetupWizardPage: React.FC = () => {
             <div><Label>Break length (seconds)</Label><Input type="number" min={0} max={3600} value={form.breakDurationSeconds ?? 180} onChange={e=>setForm({...form, breakDurationSeconds: Math.max(0, Math.min(3600, +e.target.value||0))})} /></div>
             <div><Label>Auto-start next set at break end</Label><Select value={String(form.autoStartNextSet !== false)} onChange={e=>setForm({...form, autoStartNextSet: e.target.value==='true'})}><option value="true">On</option><option value="false">Off</option></Select></div>
             <div><Label>Full-auto undo window (s)</Label><Input type="number" min={0} max={30} value={form.setEndUndoWindowSeconds ?? 5} onChange={e=>setForm({...form, setEndUndoWindowSeconds: Math.max(0, Math.min(30, +e.target.value||0))})} /></div>
-            <div><Label>First referee</Label><Input value={form.referee1} onChange={e=>setForm({...form, referee1:e.target.value})} /></div>
-            <div><Label>Second referee</Label><Input value={form.referee2} onChange={e=>setForm({...form, referee2:e.target.value})} /></div>
+            <div className="md:col-span-2 border-t border-border pt-3 mt-1">
+              <div className="text-sm font-semibold text-fg mb-2">Officials</div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div><Label>First referee</Label><Input list="official-names" value={form.referee1} onChange={e=>setForm({...form, referee1:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Second referee</Label><Input list="official-names" value={form.referee2} onChange={e=>setForm({...form, referee2:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Scorer</Label><Input list="official-names" value={form.scorer} onChange={e=>setForm({...form, scorer:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Assistant scorer</Label><Input list="official-names" value={form.assistantScorer} onChange={e=>setForm({...form, assistantScorer:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Line judge 1</Label><Input list="official-names" value={form.lineJudge1} onChange={e=>setForm({...form, lineJudge1:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Line judge 2</Label><Input list="official-names" value={form.lineJudge2} onChange={e=>setForm({...form, lineJudge2:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Line judge 3</Label><Input list="official-names" value={form.lineJudge3} onChange={e=>setForm({...form, lineJudge3:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Line judge 4</Label><Input list="official-names" value={form.lineJudge4} onChange={e=>setForm({...form, lineJudge4:e.target.value})} placeholder="Name" /></div>
+                <div><Label>Commissioner</Label><Input list="official-names" value={form.commissioner} onChange={e=>setForm({...form, commissioner:e.target.value})} placeholder="Name" /></div>
+              </div>
+              <datalist id="official-names">
+                {(officialSuggestionsQ.data || []).map((name: string) => <option key={name} value={name} />)}
+              </datalist>
+            </div>
           </div>
         </Card>
       )}

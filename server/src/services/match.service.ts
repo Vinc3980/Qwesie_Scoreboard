@@ -122,6 +122,42 @@ export class MatchService {
     return null;
   }
 
+  static extraOfficialsFromPayload(data: any): Record<string, string | null | undefined> {
+    const out: Record<string, string | null | undefined> = {};
+    const arr = Array.isArray(data?.officials) ? data.officials : [];
+    for (const o of arr) {
+      const role = String(o?.role || '').toUpperCase().trim();
+      if (!role) continue;
+      // allow known roles; keep backward compat
+      if (['FIRST_REFEREE','SECOND_REFEREE','SCORER','ASSISTANT_SCORER','LINE_JUDGE_1','LINE_JUDGE_2','LINE_JUDGE_3','LINE_JUDGE_4','COMMISSIONER'].includes(role)) {
+        out[role] = o?.name ?? o?.fullName ?? '';
+      }
+    }
+    // also support flat fields
+    if (data?.scorer !== undefined) out.SCORER = data.scorer;
+    if (data?.assistantScorer !== undefined) out.ASSISTANT_SCORER = data.assistantScorer;
+    if (data?.lineJudge1 !== undefined) out.LINE_JUDGE_1 = data.lineJudge1;
+    if (data?.lineJudge2 !== undefined) out.LINE_JUDGE_2 = data.lineJudge2;
+    if (data?.lineJudge3 !== undefined) out.LINE_JUDGE_3 = data.lineJudge3;
+    if (data?.lineJudge4 !== undefined) out.LINE_JUDGE_4 = data.lineJudge4;
+    if (data?.commissioner !== undefined) out.COMMISSIONER = data.commissioner;
+    // don't override referee1/referee2 here (handled by args)
+    delete out.FIRST_REFEREE;
+    delete out.SECOND_REFEREE;
+    return out;
+  }
+
+  static async listOfficialSuggestions(q?: string) {
+    const rows = await prisma.matchOfficial.findMany({
+      where: q ? { fullName: { contains: String(q), mode: 'insensitive' as any } } : undefined,
+      select: { fullName: true },
+      distinct: ['fullName'],
+      orderBy: { fullName: 'asc' },
+      take: 100,
+    });
+    return Array.from(new Set(rows.map(r => String(r.fullName || '').trim()).filter(Boolean)));
+  }
+
   private static async upsertOfficials(tx: Tx, matchId: string, referee1?: string, referee2?: string, extra?: Record<string, string | null | undefined>) {
     const roleMap: Record<string, string | null | undefined> = {
       FIRST_REFEREE: referee1,
@@ -250,7 +286,7 @@ export class MatchService {
     await this.safeUpdate(tx, 'match', { where: { id: matchId }, data: update });
 
     if (data.referee1 !== undefined || data.referee2 !== undefined) {
-      await this.upsertOfficials(tx, matchId, data.referee1, data.referee2);
+      await this.upsertOfficials(tx, matchId, data.referee1, data.referee2, this.extraOfficialsFromPayload(data));
     }
 
     // keep sets config in sync for a not-started match
@@ -399,7 +435,7 @@ export class MatchService {
       const m = await this.safeCreateMatch(tx, { data: createData, select: { id: true } });
 
       if (data.referee1 !== undefined || data.referee2 !== undefined) {
-        await this.upsertOfficials(tx, m.id, data.referee1, data.referee2);
+        await this.upsertOfficials(tx, m.id, data.referee1, data.referee2, this.extraOfficialsFromPayload(data));
       }
       await this.createEvent(tx, m.id, { type: 'NOTE', payload: { note: 'Match created (SCHEDULED)' } });
       return m;
@@ -2291,7 +2327,7 @@ export class MatchService {
       else if (data.match_date !== undefined && !data.match_date) update.scheduledAt = null;
       if (Object.keys(update).length) await tx.match.update({ where: { id: matchId }, data: update });
       if (data.referee1 !== undefined || data.referee2 !== undefined) {
-        await this.upsertOfficials(tx, matchId, data.referee1, data.referee2);
+        await this.upsertOfficials(tx, matchId, data.referee1, data.referee2, this.extraOfficialsFromPayload(data));
       }
       await this.bumpRevision(tx, matchId);
     });

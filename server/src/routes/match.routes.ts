@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { MatchController } from '../controllers/match.controller.js';
+import { MatchService } from '../services/match.service.js';
 import { validate } from '../middleware/validate.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import {
