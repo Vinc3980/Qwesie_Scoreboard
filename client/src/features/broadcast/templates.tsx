@@ -635,6 +635,9 @@ export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
   const subtitle = [asText(match?.tournament), asText(match?.division)].filter(Boolean).join(' · ') || null;
   const refs = Array.isArray((match as any)?.officials) ? (match as any).officials : [];
   const refLine = refs.length ? refs.map((r: any) => [r?.role, r?.name].filter(Boolean).join(': ')).join('  •  ') : '';
+  const ref1 = asText((match as any)?.referee1);
+  const ref2 = asText((match as any)?.referee2);
+  const officialsLine = refLine || [ref1 ? `1st Referee: ${ref1}` : '', ref2 ? `2nd Referee: ${ref2}` : ''].filter(Boolean).join('  •  ');
   const side = (s: 'A' | 'B', delay: number) => {
     const tm = match?.teams?.[s] || {};
     const color = s === 'A' ? 'var(--team-a)' : 'var(--team-b)';
@@ -670,6 +673,7 @@ export const TeamIntroScene: React.FC<{ match: AnyMatch }> = ({ match }) => {
         {side('B', 0.1)}
       </div>
       {refLine ? <div style={{ padding: '8px 24px 14px', fontSize: 20, color: '#d6deea', letterSpacing: '0.06em', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.18)', flexShrink: 0 }}>OFFICIALS: {refLine}</div> : null}
+      {officialsLine ? <div style={{ padding: '0 36px 20px', fontSize: 20, color: '#d6deea', textAlign: 'center' }}><span style={{ color: 'var(--broadcast-muted)', letterSpacing: '0.08em' }}>OFFICIALS </span>{officialsLine}</div> : null}
     </SceneShell>
   );
 };
@@ -1018,6 +1022,10 @@ export const MatchIntroTeams: React.FC<{ match: AnyMatch; scene?: AnyScene }> = 
   const comp = [asText(match?.tournament), asText(match?.division)].filter(Boolean).join(' • ');
   const refs = Array.isArray((match as any)?.officials) ? (match as any).officials : [];
   const refLine = refs.map((r: any) => [r?.role, r?.name].filter(Boolean).join(': ')).filter(Boolean).join('  •  ');
+  const ref1 = asText((match as any)?.referee1);
+  const ref2 = asText((match as any)?.referee2);
+  const fallbackRefLine = [ref1 ? `1st Referee: ${ref1}` : '', ref2 ? `2nd Referee: ${ref2}` : ''].filter(Boolean).join('  •  ');
+  const officialsLine = refLine || fallbackRefLine;
   const side = (sideKey: 'A' | 'B', align: 'left' | 'right', delay: number) => {
     const t = sideKey === 'A' ? tA : tB;
     const color = sideKey === 'A' ? 'var(--team-a)' : 'var(--team-b)';
@@ -1046,6 +1054,7 @@ export const MatchIntroTeams: React.FC<{ match: AnyMatch; scene?: AnyScene }> = 
         {side('B', 'right', 0.14)}
       </div>
       {refLine ? <div style={{ padding: '10px 28px 18px', fontSize: 22, color: '#d6deea', letterSpacing: '0.06em', borderTop: '1px solid rgba(255,255,255,0.08)', background: 'rgba(0,0,0,0.18)' }}>OFFICIALS: {refLine}</div> : null}
+      {officialsLine ? <div style={{ padding: '0 36px 24px', fontSize: 22, color: '#d6deea', textAlign: 'center' }}><span style={{ color: 'var(--broadcast-muted)', letterSpacing: '0.08em' }}>OFFICIALS </span>{officialsLine}</div> : null}
     </SceneShell>
   );
 };
