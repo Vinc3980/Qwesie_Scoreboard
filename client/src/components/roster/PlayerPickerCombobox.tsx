@@ -24,15 +24,19 @@ type Props = {
   onSelectPlayer: (p: PickerPlayer) => void;
   onClear: () => void;
   onNameChange: (name: string) => void;
+  onCreateNew?: (name: string) => void;
+  onAddImport?: () => void;
   placeholder?: string;
   disabled?: boolean;
 };
 
 export const PlayerPickerCombobox: React.FC<Props> = ({
-  players, selectedPlayerId, usedPlayerIds, valueName, onSelectPlayer, onClear, onNameChange, placeholder = 'Type name or search player...', disabled
+  players, selectedPlayerId, usedPlayerIds, valueName, onSelectPlayer, onClear, onNameChange, onCreateNew, onAddImport, placeholder = 'Type name or search player...', disabled
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  useEffect(() => { const id = window.setTimeout(() => setDebouncedQuery(query), 150); return () => window.clearTimeout(id); }, [query]);
   const [showUsed, setShowUsed] = useState(false);
   const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -45,7 +49,7 @@ export const PlayerPickerCombobox: React.FC<Props> = ({
   }, []);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     return (players || []).filter((p) => {
       const used = usedPlayerIds.has(p.id) && p.id !== selectedPlayerId;
       if (used && !showUsed) return false;
@@ -54,9 +58,9 @@ export const PlayerPickerCombobox: React.FC<Props> = ({
       const jersey = p.jerseyNumber == null ? '' : String(p.jerseyNumber);
       return name.includes(q) || jersey.includes(q) || (p.position || '').toLowerCase().includes(q);
     }).slice(0, 120);
-  }, [players, query, usedPlayerIds, showUsed, selectedPlayerId]);
+  }, [players, debouncedQuery, usedPlayerIds, showUsed, selectedPlayerId]);
 
-  useEffect(() => { setActive(0); }, [query, showUsed, open]);
+  useEffect(() => { setActive(0); }, [debouncedQuery, showUsed, open]);
 
   const pick = (p: PickerPlayer) => {
     const used = usedPlayerIds.has(p.id) && p.id !== selectedPlayerId;
@@ -141,6 +145,16 @@ export const PlayerPickerCombobox: React.FC<Props> = ({
             <button type="button" className="w-full text-left px-2 py-2 text-xs text-fg-muted hover:bg-surface-alt border-t border-border" onMouseDown={(e)=>e.preventDefault()} onClick={() => { onNameChange(query || valueName); setOpen(false); }}>
               Use typed name as guest player
             </button>
+            {onCreateNew && (query || valueName).trim() && (
+              <button type="button" className="w-full text-left px-2 py-2 text-xs text-fg hover:bg-surface-alt border-t border-border" onMouseDown={(e)=>e.preventDefault()} onClick={() => { onCreateNew((query || valueName).trim()); setOpen(false); }}>
+                Create "{(query || valueName).trim()}" as new team player
+              </button>
+            )}
+            {onAddImport && (
+              <button type="button" className="w-full text-left px-2 py-2 text-xs text-fg-muted hover:bg-surface-alt border-t border-border" onMouseDown={(e)=>e.preventDefault()} onClick={() => { onAddImport(); setOpen(false); }}>
+                Add/import players…
+              </button>
+            )}
           </div>
         </div>
       )}

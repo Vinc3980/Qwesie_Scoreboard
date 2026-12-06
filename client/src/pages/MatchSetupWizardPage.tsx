@@ -48,6 +48,8 @@ type RosterEditorViewProps = {
   teamColor?: string | null;
   teamTextColor?: string | null;
   teamPlayers: any[];
+  onCreatePlayer?: (side: 'A'|'B', name: string, rowKey: string) => void;
+  onOpenPlayers?: () => void;
   onLoadTeam: (side: 'A'|'B') => void;
   onMergeTeam: (side: 'A'|'B') => void;
   onCopyLast: (side: 'A'|'B') => void;
@@ -64,7 +66,7 @@ type RosterEditorViewProps = {
 
 const RosterEditorView: React.FC<RosterEditorViewProps> = ({
   side, rows, paste, setPaste, quick, setQuick, saving, issuesByRow, teamHasNoPlayers, teamColor, teamTextColor, teamPlayers,
-  onLoadTeam, onMergeTeam, onCopyLast, onSave, onAutoNumber, onUpdateCell, onKeyDownCell, onRemoveRow, onAddRow, onSelectAll, onImportPaste, onQuickAdd,
+  onCreatePlayer, onOpenPlayers, onLoadTeam, onMergeTeam, onCopyLast, onSave, onAutoNumber, onUpdateCell, onKeyDownCell, onRemoveRow, onAddRow, onSelectAll, onImportPaste, onQuickAdd,
 }) => {
   const parsed = parseBulkPlayerRows(paste);
   const [showAddSeveral, setShowAddSeveral] = useState(false);
@@ -218,6 +220,8 @@ const RosterEditorView: React.FC<RosterEditorViewProps> = ({
                           valueName={r.name}
                           onNameChange={(name) => onUpdateCell(side, r._key, { name, playerId: undefined })}
                           onClear={() => onUpdateCell(side, r._key, { playerId: undefined })}
+                          onCreateNew={(name) => onCreatePlayer?.(side, name, r._key)}
+                          onAddImport={onOpenPlayers}
                           onSelectPlayer={(p: any) => {
                             const usedByOther = rows.some(rr => rr._key !== r._key && rr.playerId === p.id);
                             if (usedByOther) return;
@@ -613,6 +617,45 @@ export const MatchSetupWizardPage: React.FC = () => {
     }
   };
 
+  const createTeamPlayerForRow = async (side: 'A'|'B', name: string, rowKey: string) => {
+    const teamId = side === 'A' ? form.homeTeamId : form.awayTeamId;
+    if (!teamId) return notify.error('Select a team first');
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    if (parts.length < 2) return notify.error('Enter first and last name to create a team player');
+    const firstName = parts[0];
+    const lastName = parts.slice(1).join(' ');
+    const jerseyRaw = window.prompt('Jersey number (optional, 0-99):', '');
+    if (jerseyRaw === null) return;
+    const jersey = jerseyRaw.trim() === '' ? undefined : Number(jerseyRaw.trim());
+    if (jersey !== undefined && (!Number.isInteger(jersey) || jersey < 0 || jersey > 99)) return notify.error('Jersey must be 0-99');
+    try {
+      const created = await playersApi.create({ teamId, firstName, lastName, jerseyNumber: jersey } as any);
+      qc.invalidateQueries({ queryKey: ['team-players', teamId] });
+      qc.invalidateQueries({ queryKey: ['players'] });
+      const p: any = created;
+      const rows = side === 'A' ? homeRows : awayRows;
+      const usedByOther = rows.some(rr => rr._key !== rowKey && rr.playerId === p.id);
+      if (!usedByOther) {
+        const jerseyStr = p.jerseyNumber === null || p.jerseyNumber === undefined ? '' : String(p.jerseyNumber);
+        const patch = {
+          playerId: p.id,
+          name: (p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || name).trim(),
+          jerseyNumber: jerseyStr,
+          position: p.position || '',
+          photoUrl: p.photoUrl || null,
+          thumbUrl: p.thumbUrl || p.photoUrl || null,
+          photoKey: p.photoKey || null,
+          thumbKey: p.thumbKey || null,
+          included: true,
+        };
+        setRowsFor(side, rs => rs.map(r => r._key === rowKey ? { ...r, ...patch } : r));
+      }
+      notify.success('Player created and linked');
+    } catch (e: any) {
+      notify.error(formatApiError(e));
+    }
+  };
+
   const copyLastRoster = async (side: 'A'|'B') => {
     try {
       const id = await ensureDraft({ navigateAfter: false });
@@ -901,6 +944,8 @@ export const MatchSetupWizardPage: React.FC = () => {
             teamColor={teams.find((t:any)=>t.id===form.homeTeamId)?.primaryColor}
             teamTextColor={teams.find((t:any)=>t.id===form.homeTeamId)?.textColor}
             teamPlayers={Array.isArray(homeTeamPlayersQ.data) ? homeTeamPlayersQ.data : []}
+            onCreatePlayer={(side,name,rowKey)=>{ void createTeamPlayerForRow(side,name,rowKey); }}
+            onOpenPlayers={() => navigate('/players')}
             onLoadTeam={(side)=>loadTeamRoster(side,'replace')}
             onMergeTeam={(side)=>loadTeamRoster(side,'merge')}
             onCopyLast={copyLastRoster}
@@ -925,6 +970,8 @@ export const MatchSetupWizardPage: React.FC = () => {
             teamColor={teams.find((t:any)=>t.id===form.awayTeamId)?.primaryColor}
             teamTextColor={teams.find((t:any)=>t.id===form.awayTeamId)?.textColor}
             teamPlayers={Array.isArray(awayTeamPlayersQ.data) ? awayTeamPlayersQ.data : []}
+            onCreatePlayer={(side,name,rowKey)=>{ void createTeamPlayerForRow(side,name,rowKey); }}
+            onOpenPlayers={() => navigate('/players')}
             onLoadTeam={(side)=>loadTeamRoster(side,'replace')}
             onMergeTeam={(side)=>loadTeamRoster(side,'merge')}
             onCopyLast={copyLastRoster}
