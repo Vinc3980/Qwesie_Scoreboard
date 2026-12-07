@@ -2,7 +2,22 @@ import { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/database.js';
 import { deleteStoredKeys, shapePlayerMedia, shapeTeamMedia } from '../utils/media.js';
-import { PLAYER_POSITIONS, playerImportSchema, parseDelimitedText, normalizeImportRow, validatePlayerImportRows } from '@qwesie/shared';
+import {
+  applyImportMapping,
+  parseDelimitedText,
+  parsePlayerJson,
+  normalizeImportRow,
+  normalizeHeader,
+  validatePlayerImportRows,
+  PLAYER_POSITIONS,
+  type PlayerImportAction,
+} from '@qwesie/shared';
+import {
+  findImportMatch,
+  isPlayerImportAction,
+  suggestedActionFor,
+  type ExistingPlayer,
+} from '../services/playerImport.service.js';
 
 const ok = (res: Response, data: any, message?: string) => res.json({ success: true, data, message, timestamp: new Date().toISOString() });
 const fail = (res: Response, status: number, message: string, details?: any) => res.status(status).json({ success: false, error: { message, code: status === 409 ? 'CONFLICT' : status === 400 ? 'VALIDATION_ERROR' : 'ERROR', details }, timestamp: new Date().toISOString() });
@@ -148,6 +163,29 @@ export class PlayersController {
     } catch (e) { next(e); }
   }
 
+  static async bulkRemove(req: Request, res: Response, next: NextFunction) {
+    try {
+      const ids: string[] = Array.isArray(req.body?.ids)
+        ? Array.from(new Set<string>(req.body.ids.map((id: any) => String(id)).filter(Boolean)))
+        : [];
+      if (!ids.length) return fail(res, 400, 'Provide at least one player id to delete');
+      if (ids.length > 2000) return fail(res, 400, 'Delete at most 2000 players per request');
+
+      const existing = await prisma.player.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, photoKey: true, thumbKey: true },
+      });
+      const deleted = await prisma.$transaction(async (tx) => (
+        tx.player.deleteMany({ where: { id: { in: ids } } })
+      ), { timeout: 30_000 });
+      await deleteStoredKeys(existing.flatMap((p) => [p.photoKey, p.thumbKey]));
+      return ok(res, { deleted: deleted.count, requested: ids.length, missing: ids.length - existing.length }, `Deleted ${deleted.count} player(s)`);
+    } catch (e: any) {
+      if (e?.code === 'P2003' || e?.code === 'P2014') return fail(res, 409, 'Some selected players are referenced by match history and cannot be deleted');
+      next(e);
+    }
+  }
+
   static async import(req: Request, res: Response, next: NextFunction) {
     try {
       const body = req.body || {};
@@ -156,37 +194,69 @@ export class PlayersController {
       const dryRun = body.dryRun === true || body.dryRun === 'true';
       const mode: 'merge' | 'replace' = body.mode === 'replace' ? 'replace' : 'merge';
       const targetTeamId = String(body.teamId || '').trim() || null;
-      const confirmCreateUnknownPlayers = body.confirmCreateUnknownPlayers === true;
+      const format = String(body.format || '').toLowerCase();
+      const mapping = body.mapping && typeof body.mapping === 'object' && !Array.isArray(body.mapping)
+        ? body.mapping as Record<string, string>
+        : null;
 
       let rawRows: Record<string, string>[] = [];
       let headers: string[] = [];
-      if (text) {
-        const parsed = parseDelimitedText(text);
-        headers = parsed.headers;
-        rawRows = parsed.rows;
+      const parseWarnings: any[] = [];
+      const parseNotes: string[] = [];
+      const rowMeta = new Map<number, { action?: unknown; include?: boolean; existingPlayerId?: string | null }>();
+
+      if (text.trim()) {
+        const trimmed = text.trim();
+        const looksJson = format === 'json' || trimmed.startsWith('{') || trimmed.startsWith('[');
+        if (looksJson) {
+          const parsed = parsePlayerJson(trimmed);
+          headers = parsed.headers;
+          rawRows = parsed.rows;
+          parseWarnings.push(...parsed.warnings);
+          if (parsed.errors.length) return fail(res, 400, parsed.errors.map((e) => e.message).join('; '));
+        } else {
+          const parsed = parseDelimitedText(text);
+          headers = mapping ? Object.values(mapping).filter(Boolean) : parsed.headers;
+          rawRows = mapping ? applyImportMapping(parsed.rows, mapping) : parsed.rows;
+        }
       } else if (rowsInput) {
         rawRows = rowsInput.map((r: any) => {
+          const source = r?.data && typeof r.data === 'object' ? r.data : (r || {});
           const obj: Record<string, string> = {};
-          for (const [k, v] of Object.entries(r || {})) obj[String(k)] = String(v ?? '').trim();
+          for (const [k, v] of Object.entries(source)) {
+            if (v == null || typeof v === 'object') continue;
+            obj[String(k)] = String(v).trim();
+          }
           return obj;
         });
-        headers = rawRows.length ? Object.keys(rawRows[0]) : [];
+        headers = rawRows.length ? Array.from(new Set(rawRows.flatMap((r) => Object.keys(r)))) : [];
+        rowsInput.forEach((r: any, i: number) => rowMeta.set(i, {
+          action: r?.action,
+          include: r?.include !== false,
+          existingPlayerId: r?.existingPlayerId ? String(r.existingPlayerId) : null,
+        }));
       } else {
-        return fail(res, 400, 'Provide CSV/text or rows for import');
+        return fail(res, 400, 'Provide CSV/text, JSON, or rows for import');
       }
 
+      if (!rawRows.length) return fail(res, 400, 'No player rows were found in the supplied data');
+      if (rawRows.length > 5000) return fail(res, 400, 'Import at most 5000 rows at a time. Split the team sheet and import it in parts.');
+
       const teams = await prisma.team.findMany({ select: { id: true, name: true, shortName: true } });
-      const teamById = new Map(teams.map(t => [t.id, t]));
+      if (targetTeamId && !teams.some((t) => t.id === targetTeamId)) {
+        return fail(res, 400, 'Target team not found. Refresh the team list and try again.');
+      }
+      const teamById = new Map(teams.map((t) => [t.id, t]));
       const resolveTeam = (row: any): string | null => {
         if (targetTeamId) return targetTeamId;
         const code = String(row.teamCode || '').trim().toLowerCase();
         const name = String(row.team || '').trim().toLowerCase();
         if (code) {
-          const t = teams.find(x => x.shortName?.toLowerCase() === code || x.name.toLowerCase() === code || x.id.toLowerCase() === code);
+          const t = teams.find((x) => x.shortName?.toLowerCase() === code || x.name.toLowerCase() === code || x.id.toLowerCase() === code);
           if (t) return t.id;
         }
         if (name) {
-          const t = teams.find(x => x.name.toLowerCase() === name || x.shortName?.toLowerCase() === name);
+          const t = teams.find((x) => x.name.toLowerCase() === name || x.shortName?.toLowerCase() === name);
           if (t) return t.id;
         }
         return null;
@@ -194,31 +264,56 @@ export class PlayersController {
 
       const normalized = rawRows.map((r, i) => normalizeImportRow(r, i + 2));
       const teamIds = new Set<string>();
-      normalized.forEach(r => { const tid = resolveTeam(r); if (tid) teamIds.add(tid); });
-      const existingByTeam = new Map<string, Map<number, any>>();
-      for (const tid of teamIds) {
-        const existing = await prisma.player.findMany({ where: { teamId: tid }, select: { id: true, jerseyNumber: true, firstName: true, lastName: true } });
-        existingByTeam.set(tid, new Map(existing.filter(p => p.jerseyNumber != null).map(p => [Number(p.jerseyNumber), p])));
-      }
+      const referencedIds = new Set<string>();
+      normalized.forEach((row, i) => {
+        const tid = resolveTeam(row);
+        if (tid) teamIds.add(tid);
+        const referenced = rowMeta.get(i)?.existingPlayerId || row.id;
+        if (referenced) referencedIds.add(referenced);
+      });
 
-      const results: any[] = [];
+      const filters: any[] = [];
+      if (teamIds.size) filters.push({ teamId: { in: Array.from(teamIds) } });
+      if (referencedIds.size) filters.push({ id: { in: Array.from(referencedIds) } });
+      const existing = filters.length
+        ? await prisma.player.findMany({
+            where: { OR: filters },
+            select: {
+              id: true, teamId: true, firstName: true, lastName: true, displayName: true,
+              jerseyNumber: true, position: true, heightCm: true, dateOfBirth: true,
+              isCaptain: true, isLibero: true, photoUrl: true, photoKey: true,
+            },
+          }) as ExistingPlayer[]
+        : [];
+
       const seenByTeam = new Map<string, Set<number>>();
-      for (const row of normalized) {
+      const results = normalized.map((row, i) => {
+        const meta = rowMeta.get(i) || {};
         const teamId = resolveTeam(row);
-        const errs: any[] = [];
-        const warns: any[] = [];
+        const errors: any[] = [];
+        const warnings: any[] = [];
         if (!teamId) {
-          errs.push({ field: 'team', message: 'Team is required. Select a target team or provide a resolvable team/teamCode column.', code: 'TEAM_REQUIRED' });
+          errors.push({ field: 'team', message: 'Team is required. Select a target team or provide a resolvable team/teamCode column.', code: 'TEAM_REQUIRED' });
         }
-        const existingJerseys = teamId ? new Set(existingByTeam.get(teamId)?.keys() || []) : new Set<number>();
+
         const seen = teamId ? (seenByTeam.get(teamId) || new Set<number>()) : new Set<number>();
         if (teamId && !seenByTeam.has(teamId)) seenByTeam.set(teamId, seen);
+        const validated = validatePlayerImportRows([row], { seenJerseys: seen })[0];
+        errors.push(...validated.errors);
+        warnings.push(...validated.warnings);
 
-        const validated = validatePlayerImportRows([row], { existingJerseys: mode === 'merge' ? existingJerseys : new Set(), seenJerseys: seen })[0];
-        errs.push(...validated.errors.filter(e => !(mode === 'replace' && e.code === 'DUPLICATE_TEAM_JERSEY')));
-        warns.push(...validated.warnings);
-        if (!confirmCreateUnknownPlayers && mode === 'merge' && teamId && validated.data?.jerseyNumber != null && !existingJerseys.has(validated.data.jerseyNumber)) {
-          // creation is default; this flag can be used by UI for explicit confirmation. No hard error.
+        const match = findImportMatch(row, teamId, existing, meta.existingPlayerId);
+        if (match.kind === 'confirmed' || match.kind === 'id') {
+          warnings.push({ field: 'duplicate', message: match.message, code: 'DUPLICATE_PLAYER' });
+        } else if (match.kind === 'jersey-conflict' || match.kind === 'potential') {
+          warnings.push({ field: 'duplicate', message: match.message, code: match.kind === 'jersey-conflict' ? 'JERSEY_CONFLICT' : 'POTENTIAL_DUPLICATE' });
+        }
+
+        const suggestedAction = suggestedActionFor(match, mode);
+        let action: PlayerImportAction = isPlayerImportAction(meta.action) ? meta.action : suggestedAction;
+        if (mode === 'replace' && (action === 'update' || action === 'link')) action = 'create';
+        if ((action === 'update' || action === 'link') && !match.playerId) {
+          errors.push({ field: 'action', message: `Cannot ${action}: no existing player matched this row`, code: 'MATCH_REQUIRED' });
         }
 
         const data = validated.data ? {
@@ -232,50 +327,100 @@ export class PlayersController {
           isLibero: !!validated.data.isLibero,
           heightCm: validated.data.heightCm ?? null,
           dateOfBirth: validated.data.dateOfBirth ? new Date(validated.data.dateOfBirth) : null,
+          ...(row.photoUrl ? { photoUrl: row.photoUrl } : {}),
+          ...(row.photoKey ? { photoKey: row.photoKey } : {}),
         } : null;
-        results.push({ rowNumber: row.rowNumber, raw: row.raw, teamId, team: teamId ? teamById.get(teamId)?.name : null, data, errors: errs, warnings: warns, valid: errs.length === 0 });
-      }
 
-      const validRows = results.filter(r => r.valid);
-      const summary = {
+        // Updates must not clear profile fields that this team sheet does not
+        // mention. Only include values that were actually supplied.
+        const provided = new Set(Object.keys(row.raw || {}).map((k) => normalizeHeader(k)));
+        const hasValue = (field: string) => {
+          const key = Object.keys(row.raw || {}).find((k) => normalizeHeader(k) === field);
+          return key != null && String(row.raw[key] ?? '').trim() !== '';
+        };
+        const updateData: any = data ? {
+          teamId,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          ...(provided.has('displayName') && hasValue('displayName') ? { displayName: data.displayName } : {}),
+          ...(data.jerseyNumber != null ? { jerseyNumber: data.jerseyNumber } : {}),
+          ...(data.position ? { position: data.position } : {}),
+          ...(data.heightCm != null ? { heightCm: data.heightCm } : {}),
+          ...(data.dateOfBirth ? { dateOfBirth: data.dateOfBirth } : {}),
+          ...(hasValue('isCaptain') && typeof row.isCaptain === 'boolean' ? { isCaptain: data.isCaptain } : {}),
+          ...(hasValue('isLibero') && typeof row.isLibero === 'boolean' ? { isLibero: data.isLibero } : {}),
+          ...(data.photoUrl ? { photoUrl: data.photoUrl } : {}),
+          ...(data.photoKey ? { photoKey: data.photoKey } : {}),
+        } : null;
+
+        return {
+          rowNumber: row.rowNumber,
+          raw: row.raw,
+          teamId,
+          team: teamId ? teamById.get(teamId)?.name : null,
+          data,
+          updateData,
+          errors,
+          warnings,
+          valid: errors.length === 0,
+          include: meta.include !== false,
+          match,
+          suggestedAction,
+          action,
+        };
+      });
+
+      const validRows = results.filter((r) => r.valid && r.include);
+      const toApply = validRows.filter((r) => r.action !== 'skip');
+      const summary: any = {
         total: results.length,
         valid: validRows.length,
-        invalid: results.length - validRows.length,
+        invalid: results.filter((r) => !r.valid).length,
         created: 0,
         updated: 0,
+        linked: 0,
+        skipped: results.filter((r) => !r.include || r.action === 'skip').length,
+        failed: results.filter((r) => r.include && !r.valid).length,
         deleted: 0,
         dryRun,
         mode,
       };
 
       if (dryRun || validRows.length === 0) {
-        return ok(res, { rows: results, summary, headers }, dryRun ? 'Dry run complete' : 'No valid rows to import');
+        return ok(res, { rows: results, summary, headers, warnings: parseWarnings, notes: parseNotes }, dryRun ? 'Dry run complete' : 'No valid rows to import');
       }
 
-      const touchedTeamIds = Array.from(new Set(validRows.map(r => r.teamId).filter(Boolean))) as string[];
-      if (mode === 'replace') {
-        for (const tid of touchedTeamIds) {
-          const del = await prisma.player.deleteMany({ where: { teamId: tid } });
-          summary.deleted += del.count;
-        }
+      const touchedTeamIds = Array.from(new Set(toApply.map((r) => r.teamId).filter(Boolean))) as string[];
+      try {
+        summary.deleted = await prisma.$transaction(async (tx) => {
+          let deleted = 0;
+          if (mode === 'replace') {
+            for (const tid of touchedTeamIds) {
+              const del = await tx.player.deleteMany({ where: { teamId: tid } });
+              deleted += del.count;
+            }
+          }
+          for (const row of toApply) {
+            if (mode !== 'replace' && row.action === 'update' && row.match?.playerId) {
+              await tx.player.update({ where: { id: row.match.playerId }, data: (row.updateData || row.data) as any });
+              summary.updated += 1;
+            } else if (mode !== 'replace' && row.action === 'link' && row.match?.playerId) {
+              // Linking keeps the existing player profile intact; the row is
+              // only acknowledged as matched so no duplicate is created.
+              summary.linked += 1;
+            } else {
+              await tx.player.create({ data: row.data as any });
+              summary.created += 1;
+            }
+          }
+          return deleted;
+        }, { timeout: 30_000 });
+      } catch (e: any) {
+        summary.failed = toApply.length;
+        return fail(res, 409, `Import failed and was rolled back: ${e?.message || e}`);
       }
 
-      for (const r of validRows) {
-        const tid = r.teamId as string;
-        const existingMap = existingByTeam.get(tid) || new Map();
-        const existing = existingMap.get(r.data.jerseyNumber);
-        if (existing && mode === 'merge') {
-          await prisma.player.update({ where: { id: existing.id }, data: r.data });
-          summary.updated += 1;
-        } else {
-          const created = await prisma.player.create({ data: r.data });
-          existingMap.set(created.jerseyNumber as number, created);
-          existingByTeam.set(tid, existingMap);
-          summary.created += 1;
-        }
-      }
-
-      return ok(res, { rows: results, summary, headers }, 'Import complete');
+      return ok(res, { rows: results, summary, headers, warnings: parseWarnings, notes: parseNotes }, 'Import complete');
     } catch (e) { next(e); }
   }
 }

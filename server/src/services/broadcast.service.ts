@@ -263,7 +263,7 @@ function normalizeLegacyLayout(input: { variant?: unknown; position?: unknown; s
   const position = String(input.position || 'top-left').toLowerCase();
   const scaleRaw = Number(input.scale);
   return {
-    variant: SCOREBUG_LAYOUT_VARIANTS.has(variant) ? variant : 'stacked',
+    variant: SCOREBUG_LAYOUT_VARIANTS.has(variant) ? variant : 'classic',
     position: SCOREBUG_LAYOUT_ANCHORS.has(position) ? position : 'top-left',
     scale: Number.isFinite(scaleRaw) ? Math.min(2, Math.max(0.5, scaleRaw)) : 1,
   };

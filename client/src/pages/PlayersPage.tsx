@@ -10,7 +10,8 @@ import { Modal } from '../components/ui/Modal.js';
 import { useNotification } from '../contexts/NotificationContext.js';
 import { ImageUpload, type ImageValue } from '../components/ui/ImageUpload.js';
 import { Avatar } from '../components/ui/Avatar.js';
-import { parseDelimitedText, normalizeImportRow, validatePlayerImportRows, PLAYER_IMPORT_HEADERS, toPlayerCsv } from '@qwesie/shared';
+import { toPlayerCsv } from '@qwesie/shared';
+import { PlayerImportWizard } from '../components/players/PlayerImportWizard.js';
 
 function ageFromDob(dob: any): number | null {
   if (!dob) return null;
@@ -29,8 +30,6 @@ const emptyForm = (teamId = '') => ({
   photo: null as ImageValue | null,
 });
 
-type ImportResultRow = { rowNumber: number; raw: any; data?: any; errors: any[]; warnings: any[]; valid: boolean; teamId?: string; team?: string };
-
 export const PlayersPage: React.FC = () => {
   const notify = useNotification(); const qc = useQueryClient();
   const [q, setQ] = useState(''); const [teamFilter, setTeamFilter] = useState('');
@@ -39,20 +38,19 @@ export const PlayersPage: React.FC = () => {
   const [bulkTeam, setBulkTeam] = useState(''); const [bulkText, setBulkText] = useState('');
   const [visibleCount, setVisibleCount] = useState(80);
   const [importOpen, setImportOpen] = useState(false);
-  const [importTeamId, setImportTeamId] = useState('');
-  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
-  const [importText, setImportText] = useState('');
-  const [importHeaders, setImportHeaders] = useState<string[]>([]);
-  const [importRows, setImportRows] = useState<ImportResultRow[]>([]);
-  const [importSummary, setImportSummary] = useState<any>(null);
-  const [importBusy, setImportBusy] = useState(false);
   const [showCleanup, setShowCleanup] = useState(false);
-  React.useEffect(() => { setVisibleCount(80); }, [q, teamFilter]);
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
+  React.useEffect(() => { setVisibleCount(80); setSelectedIds({}); }, [q, teamFilter]);
 
   const teamsQ = useQuery({ queryKey: ['teams'], queryFn: teamsApi.list });
   const playersQ = useQuery({ queryKey: ['players', teamFilter], queryFn: () => playersApi.list(teamFilter || undefined) });
   const teams = teamsQ.data || [];
   const players = (playersQ.data || []).filter((p: any) => `${p.displayName || ''} ${p.firstName || ''} ${p.lastName || ''} ${p.jerseyNumber || ''}`.toLowerCase().includes(q.toLowerCase()));
+
+  const invalidateRosters = () => {
+    qc.invalidateQueries({ queryKey: ['players'] });
+    qc.invalidateQueries({ queryKey: ['teams'] });
+  };
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -68,10 +66,19 @@ export const PlayersPage: React.FC = () => {
       };
       return editing?.id ? playersApi.update(editing.id, payload) : playersApi.create(payload);
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['players'] }); qc.invalidateQueries({ queryKey: ['teams'] }); notify.success(editing?.id ? 'Player updated' : 'Player created'); setEditing(null); },
+    onSuccess: () => { invalidateRosters(); notify.success(editing?.id ? 'Player updated' : 'Player created'); setEditing(null); },
     onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message),
   });
-  const delMut = useMutation({ mutationFn: (id: string) => playersApi.remove(id), onSuccess: () => { qc.invalidateQueries({ queryKey: ['players'] }); notify.success('Player deleted'); }, onError: (e: Error) => notify.error(e.message) });
+  const delMut = useMutation({ mutationFn: (id: string) => playersApi.remove(id), onSuccess: () => { invalidateRosters(); notify.success('Player deleted'); }, onError: (e: Error) => notify.error(e.message) });
+  const bulkDelMut = useMutation({
+    mutationFn: (ids: string[]) => playersApi.bulkRemove(ids),
+    onSuccess: (res: any) => {
+      invalidateRosters();
+      setSelectedIds({});
+      notify.success(`Deleted ${res?.deleted ?? 0} player(s)${res?.missing ? ` (${res.missing} already gone)` : ''}`);
+    },
+    onError: (e: any) => notify.error(e?.response?.data?.error?.message || e.message || 'Bulk delete failed'),
+  });
 
   const openEdit = (p: any) => {
     setEditing(p);
@@ -93,67 +100,12 @@ export const PlayersPage: React.FC = () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'players.csv'; a.click();
   };
 
-  const downloadTemplate = () => {
-    const sample = [{ teamCode: 'HOM', firstName: 'Jane', lastName: 'Doe', displayName: '', jerseyNumber: 7, position: 'OH', isCaptain: false, isLibero: false, heightCm: 180, dateOfBirth: '2005-06-15' }];
-    const blob = new Blob([toPlayerCsv(sample)], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'player-import-template.csv'; a.click();
-  };
-
-  const runImportPreview = async (text: string, teamId = importTeamId, mode = importMode) => {
-    setImportBusy(true);
-    try {
-      const res = await playersApi.import({ text, teamId: teamId || undefined, mode, dryRun: true });
-      setImportHeaders(res.headers || []);
-      setImportRows(res.rows || []);
-      setImportSummary(res.summary || null);
-    } catch (e: any) {
-      notify.error(e?.response?.data?.error?.message || e.message || 'Import preview failed');
-    } finally { setImportBusy(false); }
-  };
-
-  const onImportFile = async (file?: File) => {
-    if (!file) return;
-    const name = file.name.toLowerCase();
-    setImportSummary(null); setImportRows([]); setImportHeaders([]);
-    try {
-      if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
-        const XLSX = await import('xlsx');
-        const buf = await file.arrayBuffer();
-        const wb = XLSX.read(buf, { type: 'array' });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const csv = XLSX.utils.sheet_to_csv(ws);
-        setImportText(csv);
-        await runImportPreview(csv);
-      } else {
-        const text = await file.text();
-        setImportText(text);
-        await runImportPreview(text);
-      }
-    } catch (e: any) {
-      notify.error(e?.message || 'Failed to read file');
-    }
-  };
-
-  const commitImport = async () => {
-    if (!importText.trim()) return notify.error('Choose a file or paste data first');
-    if (importRows.some(r => !r.valid)) return notify.error('Fix invalid rows before importing');
-    setImportBusy(true);
-    try {
-      const res = await playersApi.import({ text: importText, teamId: importTeamId || undefined, mode: importMode, dryRun: false, confirmCreateUnknownPlayers: true });
-      setImportSummary(res.summary || null);
-      setImportRows(res.rows || []);
-      qc.invalidateQueries({ queryKey: ['players'] }); qc.invalidateQueries({ queryKey: ['teams'] });
-      notify.success(`Import complete: ${res.summary?.created || 0} created, ${res.summary?.updated || 0} updated`);
-    } catch (e: any) {
-      notify.error(e?.response?.data?.error?.message || e.message || 'Import failed');
-    } finally { setImportBusy(false); }
-  };
-
   const [cleanupSelected, setCleanupSelected] = useState<Record<string, boolean>>({});
   const [cleanupResult, setCleanupResult] = useState<{ deleted: number; failed: string[] } | null>(null);
   const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [teamClearBusy, setTeamClearBusy] = useState(false);
 
-  const normalizeName = (p: any) => String(p.displayName || [p.firstName, p.lastName].filter(Boolean).join(' ') || '').trim().toLowerCase().replace(/s+/g, ' ');
+  const normalizeName = (p: any) => String(p.displayName || [p.firstName, p.lastName].filter(Boolean).join(' ') || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
   const duplicateGroups = useMemo(() => {
     const groups = new Map<string, any[]>();
@@ -227,8 +179,7 @@ export const PlayersPage: React.FC = () => {
     setCleanupResult({ deleted, failed });
     setCleanupBusy(false);
     setCleanupSelected({});
-    await qc.invalidateQueries({ queryKey: ['players'] });
-    await qc.invalidateQueries({ queryKey: ['teams'] });
+    invalidateRosters();
     if (deleted) notify.success(`Deleted ${deleted} duplicate record${deleted === 1 ? '' : 's'}`);
     if (failed.length) notify.error(`${failed.length} record${failed.length === 1 ? '' : 's'} could not be deleted`);
   };
@@ -238,29 +189,48 @@ export const PlayersPage: React.FC = () => {
     try { const res = await teamsApi.bulkPlayers(bulkTeam, { text: bulkText, dryRun: false }); notify.success(`Bulk: ${res.createdCount || 0} created`); setBulkText(''); qc.invalidateQueries({ queryKey: ['players'] }); } catch (e: any) { notify.error(e.message); }
   };
 
-  const bulkDeleteTeamPlayers = async () => {
+  const clearTeamPlayers = async () => {
     if (!bulkTeam) return notify.error('Select a team');
     const team = teams.find((t: any) => t.id === bulkTeam);
-    const list = players.filter((p: any) => p.teamId === bulkTeam);
-    if (list.length === 0) return notify.info('No players found for this team');
     const label = team?.name || 'this team';
-    if (!confirm(`Delete ALL ${list.length} player(s) from ${label}? This cannot be undone.`)) return;
-    const typed = window.prompt(`Type DELETE to confirm removing ${list.length} player(s) from ${label}:`);
-    if (typed !== 'DELETE') return notify.info('Bulk delete cancelled');
-    setCleanupBusy(true);
-    const failed: string[] = [];
-    let deleted = 0;
-    for (const p of list) {
-      try { await playersApi.remove(p.id); deleted++; }
-      catch (e: any) { failed.push(`${p.displayName || ((p.firstName || '') + ' ' + (p.lastName || '')).trim() || p.id?.slice(0, 8)}: ${e?.response?.data?.error?.message || e.message || 'failed'}`); }
+    if (!confirm(`Delete ALL players from ${label}? This cannot be undone.`)) return;
+    const typed = window.prompt(`Type DELETE to confirm removing all players from ${label}:`);
+    if (typed !== 'DELETE') return notify.info('Clear cancelled');
+    setTeamClearBusy(true);
+    try {
+      const res = await teamsApi.clearPlayers(bulkTeam);
+      notify.success(`Removed ${res?.deleted ?? 0} player(s) from ${label}`);
+      setSelectedIds({});
+      invalidateRosters();
+    } catch (e: any) {
+      notify.error(e?.response?.data?.error?.message || e.message || 'Could not clear team players');
+    } finally {
+      setTeamClearBusy(false);
     }
-    setCleanupBusy(false);
-    setCleanupResult({ deleted, failed });
-    setCleanupSelected({});
-    await qc.invalidateQueries({ queryKey: ['players'] });
-    await qc.invalidateQueries({ queryKey: ['teams'] });
-    if (deleted) notify.success(`Deleted ${deleted} player(s) from ${label}`);
-    if (failed.length) notify.error(`${failed.length} player(s) could not be deleted`);
+  };
+
+  const selectedCount = players.filter((p: any) => selectedIds[p.id]).length;
+  const allSelected = players.length > 0 && players.every((p: any) => selectedIds[p.id]);
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds(prev => {
+        const next = { ...prev };
+        for (const p of players) delete next[p.id];
+        return next;
+      });
+    } else {
+      setSelectedIds(prev => {
+        const next = { ...prev };
+        for (const p of players) next[p.id] = true;
+        return next;
+      });
+    }
+  };
+  const deleteSelected = () => {
+    const ids = players.filter((p: any) => selectedIds[p.id]).map((p: any) => p.id);
+    if (!ids.length) return;
+    if (!confirm(`Delete ${ids.length} selected player${ids.length === 1 ? '' : 's'}? This cannot be undone. Players referenced by match history may prevent the whole delete.`)) return;
+    bulkDelMut.mutate(ids);
   };
 
   return (
@@ -274,13 +244,29 @@ export const PlayersPage: React.FC = () => {
               <div className="relative flex-1 md:w-56"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle" /><Input className="pl-9" placeholder="Search players" value={q} onChange={e => setQ(e.target.value)} /></div>
               <Select value={teamFilter} onChange={e => setTeamFilter(e.target.value)} className="md:w-44"><option value="">All teams</option>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>
               <Button variant="outline" size="sm" onClick={exportCsv}><Download className="w-4 h-4" />CSV</Button>
-              <Button variant="outline" size="sm" onClick={() => { setImportOpen(true); setImportTeamId(teamFilter || ''); }}><Upload className="w-4 h-4" />Import</Button>
+              <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}><Upload className="w-4 h-4" />Import</Button>
               <Button variant={showCleanup ? 'primary' : 'outline'} size="sm" onClick={() => setShowCleanup(v => !v)}><AlertTriangle className="w-4 h-4" />Cleanup {duplicateGroups.length ? `(${duplicateGroups.length})` : (suspiciousPlayers.length ? `(${suspiciousPlayers.length})` : '')}</Button>
             </div>
           </CardHeader>
           {playersQ.isLoading && <div className="text-sm text-fg-subtle">Loading players...</div>}
           {playersQ.error && <div className="text-sm text-danger">{(playersQ.error as Error).message}</div>}
-          {!playersQ.isLoading && players.length === 0 && <div className="text-sm text-fg-subtle py-10 text-center border border-dashed border-border rounded-xl">No players found. Add players or bulk paste to build rosters.</div>}
+          {!playersQ.isLoading && players.length === 0 && <div className="text-sm text-fg-subtle py-10 text-center border border-dashed border-border rounded-xl">No players found. Add players or import a team sheet to build rosters.</div>}
+          {players.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 justify-between border-b border-border py-2 mb-2 text-xs">
+              <label className="flex items-center gap-2 text-fg-muted">
+                <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} aria-label="Select all players" />
+                Select all ({players.length})
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-fg-muted">{selectedCount} selected</span>
+                <Button size="sm" variant="danger" onClick={deleteSelected} isLoading={bulkDelMut.isPending} disabled={bulkDelMut.isPending || selectedCount === 0}>
+                  <Trash2 className="w-4 h-4" />Delete selected
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setSelectedIds({})} disabled={selectedCount === 0}>Clear</Button>
+              </div>
+            </div>
+          )}
+          {bulkDelMut.isError && <div className="text-xs text-danger mb-2">{(bulkDelMut.error as Error)?.message}</div>}
           {showCleanup && (
             <div className="mb-4 border border-warning/40 bg-warning/5 rounded-xl p-3 space-y-3">
               <div className="flex flex-wrap items-center gap-2 justify-between">
@@ -350,14 +336,22 @@ export const PlayersPage: React.FC = () => {
             </div>
           )}
           <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[760px]">
-              <thead><tr className="text-fg-muted text-left border-b border-border"><th className="py-2 pr-2">Player</th><th className="py-2 pr-2">#</th><th className="py-2 pr-2">Team</th><th className="py-2 pr-2">Pos</th><th className="py-2 pr-2">Flags</th><th className="py-2"></th></tr></thead>
+            <table className="w-full text-sm min-w-[800px]">
+              <thead><tr className="text-fg-muted text-left border-b border-border"><th className="py-2 pr-2 w-8"></th><th className="py-2 pr-2">Player</th><th className="py-2 pr-2">#</th><th className="py-2 pr-2">Team</th><th className="py-2 pr-2">Pos</th><th className="py-2 pr-2">Flags</th><th className="py-2"></th></tr></thead>
               <tbody>
                 {players.slice(0, visibleCount).map((p: any) => {
                   const team = p.team || teams.find((t: any) => t.id === p.teamId);
                   const name = p.displayName || `${p.firstName || ''} ${p.lastName || ''}`.trim();
                   return (
                     <tr key={p.id} className="border-b border-border" style={{ contentVisibility: 'auto', containIntrinsicSize: '52px' }}>
+                      <td className="py-2 pr-2">
+                        <input
+                          type="checkbox"
+                          checked={!!selectedIds[p.id]}
+                          onChange={(e) => setSelectedIds(prev => ({ ...prev, [p.id]: e.target.checked }))}
+                          aria-label={`Select ${name || 'player'}`}
+                        />
+                      </td>
                       <td className="py-2 pr-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <Avatar src={p.thumbUrl || p.photoUrl} name={name} size={34} color={team?.primaryColor} textColor={team?.textColor} />
@@ -386,12 +380,20 @@ export const PlayersPage: React.FC = () => {
               <Textarea value={bulkText} onChange={e => setBulkText(e.target.value)} className="h-28 text-xs font-mono" placeholder={`7, K. Mensah, OH\n12\tJ. Doe\tL`} />
               <div className="flex flex-wrap gap-2">
                 <Button variant="secondary" onClick={bulkCreate}>Import to team</Button>
-                <Button variant="danger" onClick={bulkDeleteTeamPlayers} isLoading={cleanupBusy} disabled={cleanupBusy || !bulkTeam}>Delete all players in team</Button>
+                <Button variant="danger" onClick={clearTeamPlayers} isLoading={teamClearBusy} disabled={teamClearBusy || !bulkTeam}>Clear all players in team</Button>
               </div>
-              <p className="text-[11px] text-fg-muted">Delete all players is permanent and may fail for players referenced by match history.</p>
+              <p className="text-[11px] text-fg-muted">Clearing a team is permanent and may fail for players referenced by match history. For multi-select removal use the checkboxes in the registry above.</p>
             </div>
           </Card>
       </div>
+
+      <PlayerImportWizard
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        teams={teams}
+        defaultTeamId={teamFilter}
+        onImported={invalidateRosters}
+      />
 
       <Modal isOpen={!!editing} onClose={() => setEditing(null)} title={editing?.id ? 'Edit Player' : 'Register Player'}>
         <div className="space-y-3">
@@ -413,64 +415,6 @@ export const PlayersPage: React.FC = () => {
               </div>
             )}
           </div>
-      </Modal>
-
-      <Modal isOpen={importOpen} onClose={() => setImportOpen(false)} title="Import Players">
-        <div className="space-y-3 max-h-[75vh] overflow-auto pr-1">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-            <div><Label>Target team</Label><Select value={importTeamId} onChange={e => { setImportTeamId(e.target.value); if (importText) void runImportPreview(importText, e.target.value, importMode); }}><option value="">Use team column / resolve</option>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}{t.shortName ? ` (${t.shortName})` : ''}</option>)}</Select></div>
-            <div><Label>Mode</Label><Select value={importMode} onChange={e => { const m = e.target.value as any; setImportMode(m); if (importText) void runImportPreview(importText, importTeamId, m); }}><option value="merge">Merge by jersey number</option><option value="replace">Replace team roster</option></Select></div>
-            <div><Label>Template</Label><div className="flex gap-2"><Button size="sm" variant="outline" onClick={downloadTemplate}>Download CSV template</Button></div></div>
-          </div>
-          <div className="text-xs text-fg-muted">Supports CSV, XLSX, TXT. Headers are alias-tolerant (No/#/Jersey, Name, Pos, Team/DOB etc). Team can be selected or resolved from team/teamCode by code, short name, or name.</div>
-          <div><Label>File</Label><Input type="file" accept=".csv,.txt,.tsv,.xlsx,.xls,text/csv,text/plain" onChange={e => void onImportFile(e.target.files?.[0])} /></div>
-          <div><Label>Or paste CSV/TXT</Label><Textarea value={importText} onChange={e => setImportText(e.target.value)} className="h-24 text-xs font-mono" placeholder="teamCode,firstName,lastName,jerseyNumber,position,dateOfBirth" /><div className="mt-1"><Button size="sm" variant="outline" onClick={() => runImportPreview(importText)} isLoading={importBusy}>Preview / Dry Run</Button></div></div>
-
-          {importHeaders.length > 0 && (
-            <div className="border border-border rounded-lg p-2">
-              <div className="text-xs font-semibold text-fg mb-1">Column mapping (auto-detected)</div>
-              <div className="text-xs text-fg-muted">Detected headers: {importHeaders.join(', ')}</div>
-              <div className="text-xs text-fg-muted mt-1">Mapped fields: {PLAYER_IMPORT_HEADERS.join(', ')}. Aliases are applied automatically; unknown columns are ignored.</div>
-            </div>
-          )}
-
-          {importSummary && (
-            <div className="text-xs border border-border rounded-lg p-2 bg-surface-sunken">
-              <div>Total: {importSummary.total} · Valid: {importSummary.valid} · Invalid: {importSummary.invalid} {importSummary.dryRun ? '· Dry run' : `· Created: ${importSummary.created || 0} · Updated: ${importSummary.updated || 0} · Deleted: ${importSummary.deleted || 0}`}</div>
-            </div>
-          )}
-
-          {importRows.length > 0 && (
-            <div className="overflow-auto border border-border rounded-lg">
-              <table className="w-full text-xs min-w-[900px]">
-                <thead><tr className="text-left border-b border-border bg-surface-sunken"><th className="p-2">Row</th><th className="p-2">Team</th><th className="p-2">Name</th><th className="p-2">#</th><th className="p-2">Pos</th><th className="p-2">DOB</th><th className="p-2">Status</th><th className="p-2">Errors / Warnings</th></tr></thead>
-                <tbody>
-                  {importRows.slice(0, 200).map((r) => (
-                    <tr key={r.rowNumber} className="border-b border-border align-top">
-                      <td className="p-2">{r.rowNumber}</td>
-                      <td className="p-2">{r.team || r.data?.teamCode || (importTeamId ? teams.find(t=>t.id===importTeamId)?.shortName || teams.find(t=>t.id===importTeamId)?.name : '')}</td>
-                      <td className="p-2">{r.data ? `${r.data.firstName} ${r.data.lastName}`.trim() : `${r.raw?.firstName || r.raw?.name || ''} ${r.raw?.lastName || ''}`.trim()}</td>
-                      <td className="p-2">{r.data?.jerseyNumber ?? r.raw?.jerseyNumber ?? ''}</td>
-                      <td className="p-2">{r.data?.position ?? r.raw?.position ?? ''}</td>
-                      <td className="p-2">{r.data?.dateOfBirth ? String(r.data.dateOfBirth).slice(0,10) : (r.raw?.dateOfBirth || '')}</td>
-                      <td className="p-2">{r.valid ? <span className="text-success">Valid</span> : <span className="text-danger">Invalid</span>}</td>
-                      <td className="p-2">
-                        {r.errors?.map((e: any, i: number) => <div key={`e${i}`} className="text-danger">{e.field ? `${e.field}: ` : ''}{e.message}</div>)}
-                        {r.warnings?.map((w: any, i: number) => <div key={`w${i}`} className="text-warning">{w.field ? `${w.field}: ` : ''}{w.message}</div>)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setImportOpen(false)}>Close</Button>
-            <Button variant="secondary" onClick={() => runImportPreview(importText)} isLoading={importBusy} disabled={!importText.trim()}>Dry Run</Button>
-            <Button variant="primary" onClick={commitImport} isLoading={importBusy} disabled={!importText.trim() || importRows.some(r => !r.valid)}>Import</Button>
-          </div>
-        </div>
       </Modal>
     </div>
   );

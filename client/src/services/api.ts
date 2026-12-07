@@ -338,6 +338,7 @@ export const teamsApi = {
   update: async (id: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/teams/${id}`, body)).data.data,
   remove: async (id: string) => (await apiClient.delete<ApiResponse<any>>(`/teams/${id}`)).data.data,
   bulkPlayers: async (id: string, body: { text: string; dryRun?: boolean }) => (await apiClient.post<ApiResponse<any>>(`/teams/${id}/players/bulk`, body)).data.data,
+  clearPlayers: async (id: string) => (await apiClient.post<ApiResponse<any>>(`/teams/${id}/players/clear`, {})).data.data,
   listEnrollments: async (id: string) => (await apiClient.get<ApiResponse<any[]>>(`/teams/${id}/enrollments`)).data.data,
   enroll: async (id: string, body: any) => (await apiClient.post<ApiResponse<any>>(`/teams/${id}/enrollments`, body)).data.data,
   updateEnrollment: async (id: string, entryId: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/teams/${id}/enrollments/${entryId}`, body)).data.data,
@@ -350,6 +351,7 @@ export const playersApi = {
   create: async (body: any) => (await apiClient.post<ApiResponse<any>>('/players', body)).data.data,
   update: async (id: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/players/${id}`, body)).data.data,
   remove: async (id: string) => (await apiClient.delete<ApiResponse<any>>(`/players/${id}`)).data.data,
+  bulkRemove: async (ids: string[]) => (await apiClient.post<ApiResponse<any>>('/players/bulk-delete', { ids })).data.data,
   import: async (body: any) => (await apiClient.post<ApiResponse<any>>('/players/import', body)).data.data,
 };
 

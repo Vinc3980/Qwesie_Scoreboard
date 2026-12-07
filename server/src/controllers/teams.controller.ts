@@ -169,6 +169,25 @@ export class TeamsController {
     } catch (e) { next(e); }
   }
 
+  static async clearPlayers(req: Request, res: Response, next: NextFunction) {
+    try {
+      const teamId = req.params.id;
+      const team = await prisma.team.findUnique({ where: { id: teamId }, select: { id: true, name: true } });
+      if (!team) return res.status(404).json({ success: false, error: { message: 'Team not found' }, timestamp: new Date().toISOString() });
+      const players = await prisma.player.findMany({ where: { teamId }, select: { id: true, photoKey: true, thumbKey: true } });
+      const deleted = await prisma.$transaction(async (tx) => (
+        tx.player.deleteMany({ where: { teamId } })
+      ), { timeout: 30_000 });
+      await deleteStoredKeys(players.flatMap((p) => [p.photoKey, p.thumbKey]));
+      ok(res, { teamId, deleted: deleted.count }, `Removed ${deleted.count} player(s) from ${team.name}`);
+    } catch (e: any) {
+      if (e?.code === 'P2003' || e?.code === 'P2014') {
+        return res.status(409).json({ success: false, error: { message: 'Some players are referenced by match history and cannot be deleted' }, timestamp: new Date().toISOString() });
+      }
+      next(e);
+    }
+  }
+
   static async create(req: Request, res: Response, next: NextFunction) {
     try {
       const b = req.body || {};

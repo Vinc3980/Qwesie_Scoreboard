@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { parseDelimitedText, normalizeImportRow, validatePlayerImportRows, parseAndValidatePlayerImport, toPlayerCsv } from '@qwesie/shared';
+import {
+  parseDelimitedText,
+  normalizeImportRow,
+  validatePlayerImportRows,
+  parseAndValidatePlayerImport,
+  toPlayerCsv,
+  applyImportMapping,
+  parsePlayerJson,
+  parsePdfTextToRows,
+} from '@qwesie/shared';
 
 describe('player import parsing', () => {
   it('parses quoted commas, BOM, CRLF, and empty fields', () => {
@@ -40,5 +49,86 @@ describe('player import parsing', () => {
     const parsed = parseAndValidatePlayerImport(csv);
     expect(parsed.rows[0].valid).toBe(true);
     expect(parsed.rows[0].data.dateOfBirth).toBe('2005-06-15');
+  });
+
+  it('applies corrected column mappings and splits a full-name column', () => {
+    const rows = [
+      { 'Squad No': '7', 'Player Name': 'Jane Doe', Role: 'OH', Club: 'Hawks', Notes: 'ignore me' },
+    ];
+    const mapped = applyImportMapping(rows, {
+      'Squad No': 'jerseyNumber',
+      'Player Name': 'name',
+      Role: 'position',
+      Club: 'team',
+      Notes: '',
+    });
+    expect(mapped[0]).toEqual({ jerseyNumber: '7', name: 'Jane Doe', position: 'OH', team: 'Hawks' });
+    const normalized = normalizeImportRow(mapped[0], 2);
+    expect(normalized.firstName).toBe('Jane');
+    expect(normalized.lastName).toBe('Doe');
+    expect(normalized.jerseyNumber).toBe(7);
+    expect(normalized.team).toBe('Hawks');
+  });
+
+  it('detects duplicate jersey numbers across sequential rows of the same import', () => {
+    const seen = new Set<number>();
+    const first = normalizeImportRow({ firstName: 'Jane', lastName: 'Doe', jerseyNumber: '7' }, 2);
+    const second = normalizeImportRow({ firstName: 'John', lastName: 'Smith', jerseyNumber: '7' }, 3);
+    const firstResult = validatePlayerImportRows([first], { seenJerseys: seen })[0];
+    const secondResult = validatePlayerImportRows([second], { seenJerseys: seen })[0];
+    expect(firstResult.errors.some((e) => e.code === 'DUPLICATE_IMPORT_JERSEY')).toBe(false);
+    expect(secondResult.errors.some((e) => e.code === 'DUPLICATE_IMPORT_JERSEY')).toBe(true);
+  });
+
+  it('parses structured JSON team sheets with team context', () => {
+    const parsed = parsePlayerJson(JSON.stringify({
+      teams: [
+        { name: 'Hawks', players: [{ firstName: 'Jane', lastName: 'Doe', jerseyNumber: 7, position: 'OH' }] },
+        { code: 'NAVY', squad: [{ name: { first: 'John', last: 'Smith' }, number: 12 }] },
+      ],
+    }));
+    expect(parsed.errors).toHaveLength(0);
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0].team).toBe('Hawks');
+    expect(parsed.rows[1].teamCode).toBe('NAVY');
+    expect(parsed.rows[1].firstName).toBe('John');
+    expect(parsed.rows[1].lastName).toBe('Smith');
+  });
+
+  it('reports useful JSON errors instead of silently accepting bad data', () => {
+    expect(parsePlayerJson('{not json').errors[0].message).toMatch(/Invalid JSON/);
+    expect(parsePlayerJson(JSON.stringify({ hello: 'world' })).errors[0].message).toMatch(/player array/i);
+    expect(parsePlayerJson(JSON.stringify({ players: [{ firstName: 'Jane', lastName: 'Doe' }] })).rows).toHaveLength(1);
+  });
+
+  it('reconstructs PDF table rows from extracted text with a header', () => {
+    const text = [
+      'Match Team Sheet',
+      'No\tName\tPosition',
+      '7\tJane Doe\tOH',
+      '12\tJohn Smith\tL',
+      'No\tName\tPosition',
+      '9\tAna Silva\tMB',
+    ].join('\n');
+    const parsed = parsePdfTextToRows(text);
+    expect(parsed.rows).toHaveLength(3);
+    expect(parsed.rows[0]).toMatchObject({ jerseyNumber: '7', name: 'Jane Doe', position: 'OH' });
+    expect(parsed.rows[2]).toMatchObject({ jerseyNumber: '9', name: 'Ana Silva', position: 'MB' });
+    expect(parsed.notes.join(' ')).toMatch(/header row/i);
+  });
+
+  it('infers PDF rows from jersey-number lines and reports skipped text', () => {
+    const text = [
+      'ROSTER',
+      '7 Jane Doe OH',
+      '12 John Smith L',
+    ].join('\n');
+    const parsed = parsePdfTextToRows(text);
+    const normalized = parsed.rows.map((row, i) => normalizeImportRow(row, i + 1));
+    expect(parsed.rows).toHaveLength(2);
+    expect(normalized[0].jerseyNumber).toBe(7);
+    expect(normalized[0].firstName).toBe('Jane');
+    expect(normalized[1].lastName).toBe('Smith');
+    expect(parsed.warnings.map((w) => w.message).join(' ')).toMatch(/could not be interpreted/i);
   });
 });
