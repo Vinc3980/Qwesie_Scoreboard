@@ -261,7 +261,7 @@ export const SettingsPage: React.FC = () => {
     <div className="space-y-5">
       <UnsavedChangesDialog guard={guard} />
       <PageHeader eyebrow="Admin" title="Settings" description="Appearance, account, match defaults, output defaults, and branding." actions={<Button variant="primary" onClick={saveAll} disabled={!dirty}><Save className="w-4 h-4" />Save settings</Button>} />
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <div className="card-row">
         <Card>
           <CardHeader><CardTitle>Appearance</CardTitle><Palette className="w-4 h-4 text-fg-muted" /></CardHeader>
           <div className="space-y-3 text-sm">
@@ -427,7 +427,7 @@ export const SettingsPage: React.FC = () => {
           </div>
         </Card>
 
-        <VenuesCourtsCard />
+        <div className="card-row-span-all"><VenuesCourtsCard /></div>
       </div>
 
       <Modal isOpen={pwOpen} onClose={() => !pwBusy && setPwOpen(false)} title="Change password">

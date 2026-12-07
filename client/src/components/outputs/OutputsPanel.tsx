@@ -135,7 +135,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           ? `Other output clients are connected, but none for this ${kind} output type. Open this exact URL in OBS/Browser and confirm it is not blocked.`
           : `No browser has opened this URL yet. In OBS: Sources > + > Browser > paste the URL. If using Render, the server may be waking up (retry is automatic once the page loads).`;
     return (
-      <div key={kind} className="rounded-xl border border-border p-4 bg-surface-raised space-y-3 text-fg">
+      <div key={kind} className={`rounded-xl border border-border p-4 bg-surface-raised space-y-3 text-fg h-full flex flex-col${kind === 'all' ? ' card-row-span-md' : ''}`}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 mb-1.5">
@@ -297,7 +297,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           )}
         </div>
 
-        <div className="space-y-3">
+        <div className="card-row">
           {renderGuidedBlock('Scorebug', 'scorebug')}
           {renderGuidedBlock('Graphics', 'graphics')}
           {renderGuidedBlock('All-in-one (Scorebug + Graphics)', 'all')}

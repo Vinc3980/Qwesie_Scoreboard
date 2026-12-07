@@ -11,6 +11,12 @@
 - Primary lists/tables use full width. Do not reserve a third column for an always-present form.
 - Filters live above the list; keep them compact and use dropdowns/pickers/chips instead of comma-separated text.
 
+## Card rows
+- Sibling cards that belong together use one `.card-row` (see `client/src/styles/index.css`): 3 columns at ≥1280 px, 2 at 768–1279 px, 1 below 768 px, 16 px gap, stretched to equal height.
+- Never stack a card under another while the width beside it is empty. At the two-column breakpoint, let the last card span the row with `.card-row-span-md`; for a lone trailing card use `.card-row-span-all`.
+- Collapsible cards use `CollapsibleCard` so the open/closed state is remembered. A collapsed card shows only its header and must not change sibling widths.
+- Long lists inside a card scroll inside that card (`max-h` + `overflow-auto`) instead of stretching the whole row.
+
 ## Sections
 - Group form fields into collapsible sections (Details, Media, Colors & branding, Players/import, Competitions/enrollments etc.).
 - Default-open the primary section; secondary sections can default collapsed.

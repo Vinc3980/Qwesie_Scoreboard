@@ -14,6 +14,7 @@ import { Modal } from '../components/ui/Modal.js';
 import { Badge } from '../components/ui/Badge.js';
 import { Input, Label, Select } from '../components/ui/Input.js';
 import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
+import { CollapsibleCard } from '../components/ui/CollapsibleCard.js';
 import { Avatar } from '../components/ui/Avatar.js';
 import { ScaledStage } from '../components/broadcast/ScaledStage.js';
 import { ScorebugOverlay } from '../components/broadcast/ScorebugOverlay.js';
@@ -1621,11 +1622,9 @@ export const LiveControlPage: React.FC = () => {
         </div>
       </Card>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-3 items-start">
-        <Card className="!p-3 min-w-0 xl:col-span-3">
-          <details open>
-            <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Cue control / Cue board</CardTitle><Eye className="w-4 h-4 text-fg-muted" /></CardHeader></summary>
-            <div className="space-y-2 pt-1">
+      <div className="space-y-4">
+        <CollapsibleCard storageKey="qwesie.cards.graphics.cueboard" title="Cue control / Cue board" icon={<Eye className="w-4 h-4 text-fg-muted" />} className="w-full">
+            <div className="space-y-2">
               <div className="flex items-center gap-2 flex-wrap mb-2">
                 <Label className="!mb-0 text-[11px]">Player attribution on air</Label>
                 <select className="h-8 rounded-[8px] border border-border-strong bg-surface-sunken px-2 text-xs text-fg" value={(scene?.autoTriggers as any)?.attributionOnAir || 'off'} onChange={async (e) => { if (!matchId) return; const value = e.target.value as 'off' | 'auto' | 'one-click'; try { await broadcastApi.setAutoTriggers(matchId, { attributionOnAir: value }); await refetchScene(); } catch (err: any) { notify.error(err?.message || 'Failed to update attribution setting'); } }} disabled={!matchId}>
@@ -1723,13 +1722,11 @@ export const LiveControlPage: React.FC = () => {
                 </div>
               </div>
             </div>
-          </details>
-        </Card>
+        </CollapsibleCard>
 
-        <Card className="!p-3 min-w-0">
-          <details open>
-            <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Cue library & graphics</CardTitle><Tv className="w-4 h-4 text-fg-muted" /></CardHeader></summary>
-            <div className="space-y-2 pt-1">
+        <div className="card-row">
+          <CollapsibleCard storageKey="qwesie.cards.graphics.cueLibrary" title="Cue library & graphics" icon={<Tv className="w-4 h-4 text-fg-muted" />}>
+            <div className="flex h-full flex-col gap-2">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                 <div className="md:col-span-2"><Label>Template</Label><Select value={selectedTemplate} onChange={e=>setSelectedTemplate(e.target.value)}>{(templates as any[]).map(t=> <option key={t.id} value={t.id}>{t.name}</option>)}</Select></div>
                 <div><Label>Duration (s, 0=manual)</Label><Input type="number" min={0} value={graphicDuration} onChange={e=>setGraphicDuration(e.target.value)} /></div>
@@ -1773,16 +1770,29 @@ export const LiveControlPage: React.FC = () => {
                 </div>
                 <Button size="sm" variant="outline" onClick={onToggleLock}>Lock {scene?.lock?'ON':'OFF'}</Button>
               </div>
-              <div className="text-xs text-fg-subtle">Active: <span className="font-semibold text-fg-muted">{(graphicState?.activeTemplate || 'SCOREBUG').replace(/_/g,' ')}</span> {graphicState?.visible ? '(visible)' : ''}</div>
+              <div className="rounded-lg border border-border bg-surface-sunken p-2 text-[11px] text-fg-muted space-y-1">
+                <div className="font-semibold text-fg">Cue library tips</div>
+                <div>Pick a template and press <span className="font-semibold text-fg">Activate / Replace</span>. Duration 0 keeps it on air until you clear it.</div>
+                <div>In <span className="font-semibold text-fg">Preview-then-Take</span> mode, cues load in Preview first; press TAKE to send them to Program.</div>
+                <div>
+                  Theme: <span className="font-semibold text-fg">{(() => { const activeId = scene?.scorebug?.themeId || scene?.scorebugTheme?.id || 'builtin-classic'; const active = (scorebugThemes as any[]).find((t: any) => t.id === activeId); return active?.name || 'Built-in classic'; })()}</span>
+                  {' · '}{scorebugThemes.length} saved theme{scorebugThemes.length === 1 ? '' : 's'}
+                </div>
+              </div>
+              <div className="mt-auto space-y-1 border-t border-border pt-3 text-[11px] text-fg-subtle">
+                <div>Active: <span className="font-semibold text-fg-muted">{(graphicState?.activeTemplate || 'SCOREBUG').replace(/_/g,' ')}</span> {graphicState?.visible ? '(visible)' : ''}</div>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                  <span><span className="font-semibold text-fg-muted">1-7</span> load to preview</span>
+                  <span><span className="font-semibold text-fg-muted">Enter</span> take</span>
+                  <span><span className="font-semibold text-fg-muted">Esc</span> clear</span>
+                  <span><span className="font-semibold text-fg-muted">{CUE_BOARD.length}</span> cues</span>
+                </div>
+              </div>
             </div>
-          </details>
-        </Card>
+          </CollapsibleCard>
 
-        <div className="space-y-3 min-w-0">
-          <Card className="!p-3 border-warning/30 bg-warning-subtle">
-            <details open>
-              <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Break controls</CardTitle><Coffee className="w-4 h-4 text-warning" /></CardHeader></summary>
-              <div className="space-y-2 pt-1">
+          <CollapsibleCard storageKey="qwesie.cards.graphics.break" title="Break controls" icon={<Coffee className="w-4 h-4 text-warning" />} className="border-warning/30 bg-warning-subtle">
+              <div className="flex h-full flex-col gap-2">
                 <div className={cn('text-xs px-2.5 py-1 rounded-full border font-semibold inline-flex', breakActive ? 'bg-warning-subtle border-warning/30 text-warning' : 'bg-surface-raised border-border text-fg-muted')}>{breakActive ? `ACTIVE: ${breakState?.label}` : 'No active break'}</div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                   <div className="md:col-span-2"><Label>Break type</Label><Select value={breakType} onChange={e=>{ const v=e.target.value; setBreakType(v); const def = BREAK_TYPES.find(b=>b.id===v)?.defaultDuration ?? 30; setBreakDuration(String(def)); }}>{BREAK_TYPES.map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</Select></div>
@@ -1796,17 +1806,22 @@ export const LiveControlPage: React.FC = () => {
                 {breakActive && suggested.length > 0 && (
                   <div className="pt-1">
                     <div className="text-xs font-semibold text-warning mb-1">Suggested graphics</div>
-                    <div className="flex flex-wrap gap-1.5">{suggested.map(id => { const t = (templates as any[]).find(x=>x.id===id); return <Button key={id} size="sm" variant="outline" onClick={()=>{ setSelectedTemplate(id); void activateTemplate(id); }}>{t?.name || id.replace(/_/g,' ')}</Button>; })}</div>
+                    <div className="flex max-h-32 flex-wrap gap-1.5 overflow-auto pr-1">{suggested.map(id => { const t = (templates as any[]).find(x=>x.id===id); return <Button key={id} size="sm" variant="outline" onClick={()=>{ setSelectedTemplate(id); void activateTemplate(id); }}>{t?.name || id.replace(/_/g,' ')}</Button>; })}</div>
                   </div>
                 )}
+                <div className="rounded-lg border border-warning/25 bg-surface/60 p-2 text-[11px] text-fg-muted space-y-1">
+                  <div className="font-semibold text-fg">Break flow</div>
+                  <div>Start break pauses scoring and can run the configured break slate. Suggested graphics appear here while a break is active; Resume match restores PLAY.</div>
+                </div>
+                <div className="mt-auto space-y-1 border-t border-border pt-3 text-[11px] text-fg-subtle">
+                  <div>Current: <span className="font-semibold text-fg-muted">{breakActive ? breakState?.label : 'No active break'}</span></div>
+                  <div>Breaks pause scoring; Resume match ends the break and restores PLAY.</div>
+                </div>
               </div>
-            </details>
-          </Card>
+          </CollapsibleCard>
 
-          <Card className="!p-3">
-            <details open>
-              <summary className="cursor-pointer list-none"><CardHeader><CardTitle>Rundown / Intro Sequence</CardTitle><Play className="w-4 h-4 text-fg-muted" /></CardHeader></summary>
-              <div className="space-y-2 pt-1">
+          <CollapsibleCard storageKey="qwesie.cards.graphics.rundown" title="Rundown / Intro Sequence" icon={<Play className="w-4 h-4 text-fg-muted" />} className="card-row-span-md">
+              <div className="flex h-full flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className={cn('px-2 py-1 rounded border font-semibold', introSeq?.status === 'running' ? 'border-success/40 bg-success-subtle text-success' : introSeq?.status === 'paused' ? 'border-warning/40 bg-warning-subtle text-warning' : 'border-border bg-surface-sunken text-fg-muted')}>{String(introSeq?.status || 'idle').toUpperCase()}</span>
                   <span className="text-fg-muted">Step {(introSeq?.index ?? 0) + 1}/{Math.max(1, (introSeq?.steps || []).filter((s:any)=>s.enabled!==false).length)}</span>
@@ -1859,8 +1874,7 @@ export const LiveControlPage: React.FC = () => {
                   {!introSeq?.steps?.length && <div className="px-2 py-3 text-xs text-fg-subtle">No rundown. Load league rundown, regenerate intro, or add cues from the cue board.</div>}
                 </div>
               </div>
-            </details>
-          </Card>
+          </CollapsibleCard>
         </div>
       </div>
     </div>

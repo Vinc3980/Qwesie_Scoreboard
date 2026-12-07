@@ -271,6 +271,44 @@
     flex-shrink: 0;
   }
 
+  /*
+   * Stage 61: aligned card rows.
+   * 1 column below 768px, 2 columns at 768-1279px, 3 columns at >=1280px.
+   * Every card stretches to the tallest card in its row so tops and bottoms line up.
+   * `.card-row-span-md` makes the third card span the full width in the 2-column
+   * layout (Rundown below Cue library + Break controls) and returns to a normal
+   * column once three columns fit. `.card-row-span-all` always spans the row.
+   */
+  .card-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    align-items: stretch;
+    width: 100%;
+  }
+  .card-row > * {
+    min-width: 0;
+  }
+  .card-row > .card-row-span-all {
+    grid-column: 1 / -1;
+  }
+  @media (min-width: 768px) {
+    .card-row {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .card-row > .card-row-span-md {
+      grid-column: 1 / -1;
+    }
+  }
+  @media (min-width: 1280px) {
+    .card-row {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .card-row > .card-row-span-md {
+      grid-column: auto;
+    }
+  }
+
   .broadcast-stage-root {
     @apply w-screen h-screen overflow-hidden bg-transparent;
   }
