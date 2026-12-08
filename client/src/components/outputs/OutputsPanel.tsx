@@ -9,6 +9,7 @@ import { broadcastApi, matchApi, systemApi } from '../../services/api.js';
 import { buildCourtOutputUrl, getRememberedLanInterface, obsSettingsText, rememberLanInterface, resolveOutputBaseUrl } from '../../utils/outputUrls.js';
 import { withOverlayBg } from '../../utils/overlay.js';
 import { copyToClipboard } from '../../utils/clipboard.js';
+import { UniversalOutputsCard } from './UniversalOutputsCard.js';
 
 type Props = { open: boolean; onClose: () => void; matchId?: string; court?: string; inline?: boolean };
 
@@ -148,7 +149,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           <div className="shrink-0 hidden sm:block"><Qr url={url} /></div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => copy(url, 'OBS URL copied')}><Copy className="w-4 h-4" />Copy OBS URL</Button>
+          <Button size="sm" variant="secondary" onClick={() => copy(url, 'Output URL copied')}><Copy className="w-4 h-4" />Copy output URL</Button>
           <Button size="sm" variant="outline" onClick={() => window.open(withOverlayBg(url, 'checker'), '_blank')}><ExternalLink className="w-4 h-4" />Open preview</Button>
           <Button size="sm" variant="ghost" onClick={() => window.open(withOverlayBg(url + (url.includes('?') ? '&' : '?') + 'debug=1', 'checker'), '_blank')}><Wifi className="w-4 h-4" />Open with debug</Button>
         </div>
@@ -245,9 +246,16 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
         {devUi && (
           <div className="rounded-lg border border-warning/40 bg-warning-subtle p-3 text-sm text-fg">
             <div className="font-semibold mb-1 text-warning">Dev server detected</div>
-            <div className="text-fg-muted">OBS-facing links below use the LAN IP with the Vite dev port (Vite proxies /api and /socket.io). Ensure the dev server and app are reachable from other devices on the LAN.</div>
+            <div className="text-fg-muted">Broadcast-facing links below use the LAN IP with the Vite dev port (Vite proxies /api and /socket.io). Ensure the dev server and app are reachable from other devices on the LAN.</div>
           </div>
         )}
+
+        <UniversalOutputsCard matchId={matchId} baseUrl={baseUrl} />
+
+        <div className="rounded-lg border border-border bg-surface-alt p-3 text-xs text-fg-muted">
+          <span className="font-semibold text-fg">Stable court outputs.</span> These follow whichever match is on air for the court and never need a new URL. Use them for fixed venue screens; use the universal outputs above when each production needs its own link.
+          <a className="ml-1 underline text-fg" href="/help/broadcast-outputs" target="_blank" rel="noreferrer">Setup guide</a>
+        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
           <div>
@@ -264,7 +272,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
           <div className="flex gap-2">
             <Button variant="outline" onClick={refresh}><RefreshCw className="w-4 h-4" />Refresh</Button>
             <Button variant="outline" onClick={diagnoseCourt}><Wifi className="w-4 h-4" />Diagnose court</Button>
-            <Button variant="secondary" onClick={() => copy(urls.all, 'OBS URL copied')}><Copy className="w-4 h-4" />Copy OBS URL</Button>
+            <Button variant="secondary" onClick={() => copy(urls.all, 'Output URL copied')}><Copy className="w-4 h-4" />Copy output URL</Button>
           </div>
         </div>
 
@@ -347,7 +355,7 @@ export const OutputsPanel: React.FC<Props> = ({ open, onClose, matchId, court: c
 
   if (inline) return body;
   return (
-    <Modal isOpen={open} onClose={onClose} title="Outputs (OBS / Displays)">
+    <Modal isOpen={open} onClose={onClose} title="Broadcast Outputs (OBS, vMix, Browser)">
       {body}
     </Modal>
   );

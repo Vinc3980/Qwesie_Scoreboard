@@ -14,6 +14,7 @@ import { venuesRouter, courtsRouter } from './venues.routes.js';
 import { scorebugThemeRouter } from './scorebugTheme.routes.js';
 import { leaderboardRouter, publicLeaderboardRouter } from './leaderboard.routes.js';
 import { clientErrorsRouter } from './clientErrors.routes.js';
+import { broadcastOutputRouter } from './broadcastOutput.routes.js';
 
 export const apiRouter = Router();
 
@@ -21,6 +22,7 @@ export const apiRouter = Router();
 apiRouter.use('/v1/auth', authRouter);
 apiRouter.use('/v1/matches', matchRouter);
 apiRouter.use('/v1/broadcast', broadcastRouter);
+apiRouter.use('/v1/outputs', broadcastOutputRouter);
 apiRouter.use('/v1/scorebug-themes', scorebugThemeRouter);
 apiRouter.use('/v1/health', healthRouter);
 apiRouter.use('/v1/system', systemRouter);

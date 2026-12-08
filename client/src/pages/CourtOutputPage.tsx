@@ -15,7 +15,7 @@ const GRAPHIC_TRANSITION = { duration: 0.5, ease: EASE };
 const SCENES_WITH_GRAPHIC = new Set(['SET_BREAK', 'TIMEOUT', 'MATCH_STATS', 'LINEUPS', 'HEAD_TO_HEAD', 'PLAYER_SPOTLIGHT', 'MATCH_MOMENTUM', 'FINAL', 'BREAK_SLATE']);
 
 function clamp(n: number, a: number, b: number) { return Math.max(a, Math.min(b, n)); }
-function normStatus(match: any, fallback?: string | null) { return String(match?.status || fallback || '').toUpperCase(); }
+export function normStatus(match: any, fallback?: string | null) { return String(match?.status || fallback || '').toUpperCase(); }
 
 type TeamKey = 'A' | 'B';
 
@@ -104,7 +104,7 @@ function useBanner(m: any, scene: any, revision: number) {
   return banner;
 }
 
-function isFullScreenGraphic(scene: any, status: string) {
+export function isFullScreenGraphic(scene: any, status: string) {
   const raw = String(scene?.scene || 'PLAY');
   const activeScene = status === 'COMPLETED' && raw === 'PLAY' ? 'FINAL' : raw;
   const template = scene?.template || (status === 'COMPLETED' && raw === 'PLAY' ? 'FINAL_MATCH_RESULT' : null);
@@ -113,7 +113,7 @@ function isFullScreenGraphic(scene: any, status: string) {
   return hasGraphic && activeScene !== 'PLAY';
 }
 
-function ScorebugInner({ stream, status, hiddenByGraphic = false }: { stream: any; status: string; hiddenByGraphic?: boolean }) {
+export function ScorebugInner({ stream, status, hiddenByGraphic = false }: { stream: any; status: string; hiddenByGraphic?: boolean }) {
   const { match, scene } = stream;
   const settings = useMemo(() => {
     const s = scene?.scorebug || {};
@@ -175,7 +175,7 @@ function ScorebugInner({ stream, status, hiddenByGraphic = false }: { stream: an
   );
 }
 
-function GraphicsInner({ stream, status }: { stream: any; status: string }) {
+export function GraphicsInner({ stream, status }: { stream: any; status: string }) {
   const { match, scene } = stream;
   if (!match) return null;
   const raw = (scene?.scene || 'PLAY') as string;
@@ -205,7 +205,7 @@ function GraphicsInner({ stream, status }: { stream: any; status: string }) {
   );
 }
 
-function usePreloadMatchImages(match: any) {
+export function usePreloadMatchImages(match: any) {
   useEffect(() => {
     if (!match) return;
     const urls = new Set<string>();

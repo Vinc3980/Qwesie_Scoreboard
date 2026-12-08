@@ -22,6 +22,8 @@ const OverlayPreviewPage = lazyWithRetry(() => import('./pages/OverlayPreviewPag
 const BroadcastKitPage = lazyWithRetry(() => import('./pages/dev/BroadcastKitPage.js').then(m => ({ default: m.BroadcastKitPage })), 'BroadcastKitPage');
 const IdentityPage = lazyWithRetry(() => import('./pages/dev/IdentityPage.js'), 'IdentityPage');
 const CourtOutputPage = lazyWithRetry(() => import('./pages/CourtOutputPage.js').then(m => ({ default: m.CourtOutputPage })), 'CourtOutputPage');
+const BroadcastOutputPage = lazyWithRetry(() => import('./pages/BroadcastOutputPage.js').then(m => ({ default: m.BroadcastOutputPage })), 'BroadcastOutputPage');
+const BroadcastOutputGuidePage = lazyWithRetry(() => import('./pages/BroadcastOutputGuidePage.js').then(m => ({ default: m.BroadcastOutputGuidePage })), 'BroadcastOutputGuidePage');
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage.js').then(m => ({ default: m.LoginPage })), 'LoginPage');
 
 const RootLayout = lazyWithRetry(() => import('./layouts/RootLayout.js').then(m => ({ default: m.RootLayout })), 'RootLayout');
@@ -89,7 +91,7 @@ function RequireAuth({ children, roles }: { children: React.ReactNode; roles?: A
   return <>{children}</>;
 }
 
-const PUBLIC_PREFIXES = ['/out/', '/overlay', '/broadcast/', '/dev', '/p/', '/login', '/forgot-password', '/reset-password', '/force-change-password'];
+const PUBLIC_PREFIXES = ['/out/', '/overlay', '/broadcast/', '/dev', '/p/', '/help/', '/login', '/forgot-password', '/reset-password', '/force-change-password'];
 
 function isPublicPath(pathname: string) {
   return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
@@ -170,6 +172,8 @@ export const appRoutes: RouteObject[] = [
         children: [
           { path: 'overlay/preview', element: <OverlayPreviewPage /> },
           { path: 'overlay/scorebug', element: <ScorebugPage /> },
+          { path: 'broadcast/output/:token', element: <BroadcastOutputPage /> },
+          { path: 'help/broadcast-outputs', element: <BroadcastOutputGuidePage /> },
           { path: 'broadcast/:matchId/scorebug', element: <ScorebugPage /> },
           { path: 'broadcast/:matchId/graphics', element: <BroadcastGraphicsPage /> },
           { path: 'broadcast/:matchId/match-introduction', element: <BroadcastGraphicsPage /> },

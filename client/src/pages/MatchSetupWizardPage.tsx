@@ -1124,7 +1124,7 @@ export const MatchSetupWizardPage: React.FC = () => {
               </div>
               <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
                 <Button variant="outline" onClick={()=>setOutputsOpen(true)}><Tv className="w-4 h-4"/>Outputs</Button>
-                {matchId && <Link to={`/matches/${matchId}/team-sheet`}><Button variant="outline"><ClipboardList className="w-4 h-4"/>Team sheet</Button></Link>}
+                {matchId && <Button variant="outline" onClick={() => navigate(`/matches/${matchId}/team-sheet`)}><ClipboardList className="w-4 h-4"/>Team sheet</Button>}
                 <Button variant="secondary" onClick={saveDraftAndStay}><Save className="w-4 h-4"/>Save draft</Button>
                 <Button variant="primary" onClick={goLive} disabled={!readiness?.ready}><Wand2 className="w-4 h-4"/>Go live</Button>
               </div>

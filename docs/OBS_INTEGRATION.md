@@ -2,6 +2,12 @@
 
 How to use Qwesie TV outputs with OBS (or other browser-source-based production tools) for match day.
 
+> For token-protected, match-scoped browser outputs usable in OBS, vMix or any
+> tool with a browser/web input, see
+> [`UNIVERSAL_BROADCAST_OUTPUTS.md`](./UNIVERSAL_BROADCAST_OUTPUTS.md) or the
+> in-app guide at **`/help/broadcast-outputs`**. The stable court URLs below and
+> the tokenized outputs share the same renderer and real-time state.
+
 ## Recommended outputs (configure once)
 
 Use **stable per-court URLs** so you do not need to reconfigure OBS for each match:
@@ -26,6 +32,7 @@ Use **stable per-court URLs** so you do not need to reconfigure OBS for each mat
 ## Getting URLs from the console
 - Open **Outputs** from the top bar/drawer (shortcut **`O`**) or go to **Live Control → Outputs**.
 - The Outputs panel provides copy/open actions for scorebug/graphics/all-in-one URLs, court context, and connection/status indicators.
+- The same panel hosts **Universal broadcast outputs**: create a named, token-protected output for a specific match and mode (full, overlay, clean, preview), copy its URL, preview it, regenerate or revoke the token, and disable/delete it. See [`UNIVERSAL_BROADCAST_OUTPUTS.md`](./UNIVERSAL_BROADCAST_OUTPUTS.md).
 - Use **Send test graphic** to push a test graphic to program output and confirm OBS is receiving updates.
 
 ## OBS Browser Source settings (recommended)

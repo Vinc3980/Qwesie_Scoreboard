@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { useParams, useSearchParams, Link } from 'react-router-dom';
+import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Printer, Download, ArrowLeft, FileText } from 'lucide-react';
 import { matchApi } from '../services/api.js';
@@ -127,6 +127,7 @@ const TeamBlock: React.FC<{ team: SheetTeam; match: any; blank?: boolean }> = ({
 
 export const TeamSheetPage: React.FC = () => {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [sp] = useSearchParams();
   const blank = sp.get('blank') === '1';
   const teamFilter = (sp.get('team') || 'ALL').toUpperCase(); // A, B, ALL
@@ -150,7 +151,7 @@ export const TeamSheetPage: React.FC = () => {
             <Button variant="outline" onClick={() => window.history.back()}><ArrowLeft className="w-4 h-4" />Back</Button>
             <Button variant="outline" onClick={() => window.print()}><Printer className="w-4 h-4" />Print</Button>
             <Button variant="primary" onClick={() => { document.title = title; window.print(); }}><Download className="w-4 h-4" />Download PDF</Button>
-            {!blank && id && <Link to={`/matches/${id}/team-sheet?blank=1`}><Button variant="ghost"><FileText className="w-4 h-4" />Blank template</Button></Link>}
+            {!blank && id && <Button variant="ghost" onClick={() => navigate(`/matches/${id}/team-sheet?blank=1`)}><FileText className="w-4 h-4" />Blank template</Button>}
           </div>
         )}
       />

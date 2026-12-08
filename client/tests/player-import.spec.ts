@@ -31,10 +31,16 @@ test('imports roster CSV, flags invalid rows, and saves valid players', async ({
   fs.mkdirSync(path.dirname(csvPath), { recursive: true });
   fs.writeFileSync(csvPath, 'teamCode,firstName,lastName,jerseyNumber,position,dateOfBirth\nHOM,Jane,Doe,7,OH,2005-06-15\nHOM,Bad,Row,0,XX,2099-01-01\n', 'utf8');
 
+  // Auth/session mocks must be registered after the catch-all so they win.
+  await page.route('**/api/v1/auth/bootstrap-status', r => json(r, { needsBootstrap: false, setupTokenRequired: false }));
+  await page.route('**/api/v1/auth/smtp-status', r => json(r, { enabled: false }));
+  await page.route('**/api/v1/auth/me', r => json(r, { user: { id: 'u1', username: 'admin', displayName: 'Admin', role: 'ADMIN', mustChangePassword: false } }));
+  await page.route('**/api/v1/system/**', r => json(r, { connectedClients: { total: 0, byType: {} }, lanIpv4: [] }));
+
   await page.goto('/players', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /Import/i }).click();
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles(csvPath);
   await expect(page.getByText('Jersey number must be 1-99')).toBeVisible();
-  await expect(page.getByText('Invalid')).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Import$/ })).toBeDisabled();
+  await expect(page.getByText('1 included row(s) are invalid')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Import \d+ row/i })).toBeDisabled();
 });

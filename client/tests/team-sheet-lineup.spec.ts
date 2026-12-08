@@ -45,6 +45,14 @@ test.describe('Court diagram lineup and team sheet', () => {
     await page.route('**/api/v1/matches**', async (route) => {
       const req = route.request();
       const url = req.url();
+      // The wizard hydrates the match roster from the saved match roster, not
+      // from the live match bench. Serve the same shape the API returns.
+      const savedRoster = (rows: typeof rosterA) => rows.map(p => ({
+        playerId: p.id, jerseyNumber: p.jerseyNumber, name: p.name, position: p.position,
+        isCaptain: p.jerseyNumber === 1, isLibero: p.isLibero, photoUrl: null, thumbUrl: null,
+      }));
+      if (req.method() === 'GET' && /\/matches\/m1\/roster\/A/.test(url)) return json(route, savedRoster(rosterA));
+      if (req.method() === 'GET' && /\/matches\/m1\/roster\/B/.test(url)) return json(route, savedRoster(rosterB));
       if (req.method() === 'GET' && /\/matches\/m1\/team-sheet/.test(url)) {
         return json(route, {
           matchId, matchNumber: 'M-1', scheduledAt: new Date().toISOString(), competition: 'League', division: 'A', court: 'Court 1', venueType: 'INDOOR', referee1: 'R1', referee2: 'R2',
@@ -69,7 +77,7 @@ test.describe('Court diagram lineup and team sheet', () => {
     });
 
     await page.goto('/matches/m1/setup?step=4', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(/starting six/i).first()).toBeVisible();
+    await expect(page.getByText(/starting six/i).first()).toBeVisible({ timeout: 15000 });
 
     // Assign Home P1 by clicking P1 slot then selecting player
     await page.getByRole('button', { name: /P1 back right/i }).first().click();
@@ -85,10 +93,10 @@ test.describe('Court diagram lineup and team sheet', () => {
 
     // Go to review and open team sheet
     await page.getByRole('button', { name: /^Next/i }).click();
-    await page.getByRole('button', { name: /^Next/i }).click().catch(() => {}); // may already be on step 5 depending on state
     await page.goto('/matches/m1/setup?step=5', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('link', { name: /Team sheet/i })).toBeVisible();
-    await page.getByRole('link', { name: /Team sheet/i }).click();
+    await expect(page.getByRole('button', { name: /Team sheet/i })).toBeVisible();
+    await page.getByRole('button', { name: /Team sheet/i }).click();
+    await page.waitForURL('**/matches/m1/team-sheet', { timeout: 15000 });
 
     await expect(page.getByText(/OFFICIAL TEAM SHEET/i)).toBeVisible();
     await expect(page.getByRole('button', { name: /Print/i })).toBeVisible();

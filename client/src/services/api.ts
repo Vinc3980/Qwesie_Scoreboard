@@ -506,6 +506,65 @@ export const broadcastApi = {
   controlIntroSequence: async (matchId: string, body: any): Promise<any> => (await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/sequence/control`, body)).data.data,
 };
 
+export type BroadcastOutputMode = 'full' | 'overlay' | 'clean' | 'preview';
+
+export type BroadcastOutput = {
+  id: string;
+  name: string;
+  matchId: string;
+  mode: BroadcastOutputMode;
+  modeLabel: string;
+  enabled: boolean;
+  revoked: boolean;
+  revokedAt: string | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  tokenPrefix: string;
+  token: string | null;
+  match: {
+    id: string;
+    status: string;
+    revision: number;
+    homeTeamName: string;
+    awayTeamName: string;
+    court: string | null;
+    scheduledAt: string | null;
+  } | null;
+};
+
+export const broadcastOutputApi = {
+  /** Public: resolve a capability token (the renderer never needs auth). */
+  resolvePublic: async (token: string): Promise<Pick<BroadcastOutput, 'id' | 'name' | 'mode' | 'modeLabel' | 'matchId' | 'match'>> => {
+    const res = await apiClient.get<ApiResponse<any>>(`/outputs/public/${encodeURIComponent(token)}`);
+    return res.data.data;
+  },
+  list: async (matchId?: string): Promise<BroadcastOutput[]> => {
+    const res = await apiClient.get<ApiResponse<BroadcastOutput[]>>(`/outputs${matchId ? `?matchId=${encodeURIComponent(matchId)}` : ''}`);
+    return res.data.data;
+  },
+  create: async (body: { name?: string; matchId: string; mode: BroadcastOutputMode }): Promise<BroadcastOutput> => {
+    const res = await apiClient.post<ApiResponse<BroadcastOutput>>('/outputs', body);
+    return res.data.data;
+  },
+  update: async (id: string, body: { name?: string; mode?: BroadcastOutputMode; enabled?: boolean }): Promise<BroadcastOutput> => {
+    const res = await apiClient.patch<ApiResponse<BroadcastOutput>>(`/outputs/${id}`, body);
+    return res.data.data;
+  },
+  regenerate: async (id: string): Promise<BroadcastOutput> => {
+    const res = await apiClient.post<ApiResponse<BroadcastOutput>>(`/outputs/${id}/regenerate`);
+    return res.data.data;
+  },
+  revoke: async (id: string): Promise<BroadcastOutput> => {
+    const res = await apiClient.post<ApiResponse<BroadcastOutput>>(`/outputs/${id}/revoke`);
+    return res.data.data;
+  },
+  remove: async (id: string): Promise<{ id: string }> => {
+    const res = await apiClient.delete<ApiResponse<{ id: string }>>(`/outputs/${id}`);
+    return res.data.data;
+  },
+};
+
 export const scorebugThemeApi = {
   list: async (competitionId?: string): Promise<any[]> => (await apiClient.get<ApiResponse<any[]>>(`/scorebug-themes${competitionId ? `?competitionId=${encodeURIComponent(competitionId)}` : ''}`)).data.data,
   get: async (id: string): Promise<any> => (await apiClient.get<ApiResponse<any>>(`/scorebug-themes/${id}`)).data.data,
