@@ -9,15 +9,23 @@ import {
   LiberoCard,
   NamePlate,
   PlayerPortrait,
+  ShieldCoachChip,
+  ShieldCourtBackdrop,
+  ShieldLandscapeCourtBackdrop,
+  ShieldPlayerCard,
   SlantedPlate,
   TeamLogoPlate,
   WoodCourt,
 } from './graphics.js';
 import {
+  SHIELD_COLORS,
   STARTING_SIX_COLORS,
   STARTING_SIX_ENTER_ORDER,
+  animationSpeedMultiplier,
   asAccentSource,
+  asCardInfo,
   asCourtStyle,
+  asDesign,
   asPlateShape,
   colorWithAlpha,
   formatJersey,
@@ -1146,7 +1154,7 @@ export const TeamRosterGrid: React.FC<{ match: AnyMatch; scene?: AnyScene; paylo
 };
 
 
-export const StartingSixCourtBoth: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+export const StartingSixCourtBothLegacy: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
   const p = { ...(scene?.payload || {}), ...(payload || {}) };
   const setNumber = Math.max(1, Number(p.setNumber) || Number(match?.current_set) || 1);
   const build = (side: 'A'|'B') => {
@@ -1238,7 +1246,7 @@ export const StartingSixCourtBoth: React.FC<{ match: AnyMatch; scene?: AnyScene;
   );
 };
 
-export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+export const StartingSixWoodCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
   const p = { ...(scene?.payload || {}), ...(payload || {}) };
   const sideRaw = String(p.side || p.team || 'A').toUpperCase();
   const side = (sideRaw === 'B' || sideRaw === 'AWAY' ? 'B' : 'A') as 'A' | 'B';
@@ -1246,7 +1254,7 @@ export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; pay
   const setNumber = Math.max(1, Number(p.setNumber) || Number(match?.current_set) || 1);
   const courtStyle = asCourtStyle(p.courtStyle);
   const plateShape = asPlateShape(p.plateShape);
-  const accentSource = asAccentSource(p.accentSource);
+  const accentSource = asAccentSource(p.accentSource, 'team');
   const reducedMotion = useReducedMotion();
 
   const customAccent = asText(p.accentColor);
@@ -1457,6 +1465,609 @@ export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; pay
           Starting six not fully set for Set {setNumber} ({filledCount}/6). Set lineup in Match Setup.
         </div>
       ) : null}
+    </div>
+  );
+};
+
+function resolveShieldSlotsAndLiberos(match: AnyMatch, side: 'A' | 'B', setNumber: number, p: any) {
+  const team = (match as any)?.teams?.[side] || {};
+  const resolved = (p as any)?.resolved?.[side === 'A' ? 'home' : 'away']
+    || (p as any)?.resolvedLineups?.[side === 'A' ? 'home' : 'away']
+    || null;
+  const fallbackSlots = startingSixLineup(team, setNumber);
+  const roster = teamRoster(match, side);
+  const rosterById = new Map<string, any>();
+  roster.forEach((pl: any) => { if (pl?.id) rosterById.set(String(pl.id), pl); });
+
+  const resolvedSlots: any[] | null = Array.isArray(resolved?.slots) && resolved.slots.length
+    ? resolved.slots
+    : (Array.isArray(resolved?.starters) && resolved.starters.length ? resolved.starters : null);
+
+  const byPos = new Map<number, any>();
+  fallbackSlots.forEach((s) => { if (s.player) byPos.set(s.pos, s.player); });
+  if (resolvedSlots) {
+    resolvedSlots.forEach((s: any, idx: number) => {
+      const pos = Number(s?.pos ?? s?.position ?? idx + 1);
+      const rp = s?.player || s;
+      if (pos >= 1 && pos <= 6 && rp && (rp.id || rp.playerId || rp.name || rp.jerseyNumber != null)) {
+        const pid = String(rp.playerId || rp.id || '');
+        const fallbackPlayer = pid ? rosterById.get(pid) : null;
+        byPos.set(pos, { ...(fallbackPlayer || {}), ...rp, id: pid || fallbackPlayer?.id });
+      }
+    });
+  }
+
+  const slots = ([4, 3, 2, 5, 6, 1] as const).map((pos) => ({
+    pos,
+    player: byPos.get(pos) || null,
+  }));
+  const filledCount = slots.filter((s) => s.player && (asText(s.player?.name) || asText(s.player?.displayName) || s.player?.jerseyNumber != null || s.player?.id || s.player?.playerId)).length;
+
+  const onCourtIds = new Set(slots.map((s) => String(s.player?.playerId || s.player?.id || '')).filter(Boolean));
+  const liberoLimit = Math.max(1, Math.min(2, Number(p.liberoCount) || 2));
+  const resolvedLiberos = Array.isArray(resolved?.liberos) ? resolved.liberos : null;
+  const rawLiberos = resolvedLiberos
+    ? resolvedLiberos.filter((pl: any) => !onCourtIds.has(String(pl?.playerId || pl?.id || '')))
+    : roster.filter((pl: any) => pl?.isLibero && !onCourtIds.has(String(pl?.playerId || pl?.id || '')));
+  const liberos = p.showLibero === false ? [] : rawLiberos.slice(0, liberoLimit);
+
+  const defensiveSpecialists = p.showDefensiveSpecialist
+    ? roster.filter((pl: any) => String(pl?.position || '').toUpperCase() === 'DS' && !pl?.isLibero && !onCourtIds.has(String(pl?.playerId || pl?.id || ''))).slice(0, 1)
+    : [];
+
+  return { team, resolved, slots, filledCount, liberos, defensiveSpecialists };
+}
+
+function resolveShieldAccent(p: any, scene: AnyScene, team: any, side: 'A' | 'B'): { accent: string; teamColor: string } {
+  const customAccent = asText(p.accentColor);
+  const teamColor = asText(team?.primaryColor) || (side === 'A' ? '#38bdf8' : '#c084fc');
+  if (customAccent && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(customAccent)) {
+    return { accent: customAccent, teamColor };
+  }
+  const source = asAccentSource(p.accentSource, 'theme');
+  if (source === 'team') return { accent: teamColor, teamColor };
+  if (source === 'brand') {
+    const brandAccent = asText((scene as any)?.brand?.accent) || asText((scene as any)?.brand?.primary);
+    return { accent: brandAccent || SHIELD_COLORS.accentGreen, teamColor };
+  }
+  const themeAccent = asText(p.themeAccent);
+  return { accent: themeAccent || SHIELD_COLORS.accentGreen, teamColor };
+}
+
+function usePreloadedImages(urls: string[]) {
+  const key = urls.slice().sort().join('|');
+  const [ready, setReady] = useState(urls.length === 0);
+  useEffect(() => {
+    if (!urls.length || typeof Image === 'undefined') { setReady(true); return; }
+    let cancelled = false;
+    let remaining = urls.length;
+    const done = () => {
+      remaining -= 1;
+      if (!cancelled && remaining <= 0) setReady(true);
+    };
+    setReady(false);
+    urls.forEach((src) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = done;
+      img.onerror = done;
+      img.src = src;
+    });
+    return () => { cancelled = true; };
+  }, [key]);
+  return ready;
+}
+
+export const StartingSixCourt: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+  const p = { ...(scene?.payload || {}), ...(payload || {}) };
+  if (asDesign(p.design) === 'wood') {
+    return <StartingSixWoodCourt match={match} scene={scene} payload={payload} />;
+  }
+
+  const sideRaw = String(p.side || p.team || p.mode || 'A').toUpperCase();
+  const side = (sideRaw === 'B' || sideRaw === 'AWAY' ? 'B' : 'A') as 'A' | 'B';
+  const setNumber = Math.max(1, Number(p.resolved?.setNumber || p.setNumber || match?.current_set) || 1);
+  const { team, resolved, slots, filledCount, liberos, defensiveSpecialists } = useMemo(
+    () => resolveShieldSlotsAndLiberos(match, side, setNumber, p),
+    [match, side, setNumber, JSON.stringify(p.resolved || null), p.showLibero, p.liberoCount, p.showDefensiveSpecialist],
+  );
+
+  const reducedMotion = useReducedMotion();
+  const cardInfo = asCardInfo(p.cardInfo);
+  const showCoach = p.showCoach !== false && p.showStaff !== false;
+  const showCaptainBadge = p.showCaptainBadge !== false;
+  const showLogos = p.showLogos !== false;
+  const showPhotos = p.showPhotos !== false;
+  const showHeading = p.showHeading !== false;
+  const showTeamNames = p.showTeamNames !== false;
+
+  const { accent, teamColor } = resolveShieldAccent(p, scene, team, side);
+  const teamName = asText(resolved?.name) || asText(team?.name) || asText(team?.shortName) || (side === 'A' ? 'HOME TEAM' : 'AWAY TEAM');
+  const teamLogo = asText(resolved?.logoUrl) || asText(team?.logoUrl);
+  const coachName = asText(resolved?.coachName) || asText(team?.coachName);
+  const coachPhoto = asText(resolved?.coachPhotoUrl) || asText(team?.coachPhotoUrl);
+  const competitionLogo = asText(p.resolved?.match?.competitionLogoUrl) || asText((match as any)?.competitionLogoUrl);
+  const tournament = asText(p.resolved?.match?.competition) || asText(p.resolved?.match?.tournament) || asText((match as any)?.tournament) || asText((match as any)?.competitionName);
+  const titleText = asText(p.title) || 'STARTING SIX';
+  const subtitleText = asText(p.subtitle);
+
+  const bgMode = p.bgMode === 'transparent' || p.backgroundColor === 'transparent' ? 'transparent' : (p.bgMode === 'image' && p.bgImage ? 'image' : 'solid');
+  const bgColor = asText(p.bgColor) || asText(p.backgroundColor);
+  const showBgImage = bgMode === 'image' && p.showBgImage !== false && !!asText(p.bgImage);
+  const overlayOpacity = clamp(num(p.overlayOpacity, 0.45), 0, 0.95);
+  const fontFamily = asText(p.fontFamily) || '"Barlow Condensed", Inter, sans-serif';
+  const headingFont = asText(p.headingFontFamily) || fontFamily;
+  const playerNameFont = asText(p.playerNameFontFamily) || fontFamily;
+  const headingColor = asText(p.headingColor) || asText(p.textColor) || SHIELD_COLORS.text;
+  const mutedColor = asText(p.mutedColor) || SHIELD_COLORS.muted;
+
+  const preloadUrls = useMemo(() => {
+    const out = new Set<string>();
+    slots.forEach((s) => { const u = asText(s.player?.photoUrl) || asText(s.player?.thumbUrl); if (u) out.add(u); });
+    liberos.forEach((pl: any) => { const u = asText(pl?.photoUrl) || asText(pl?.thumbUrl); if (u) out.add(u); });
+    defensiveSpecialists.forEach((pl: any) => { const u = asText(pl?.photoUrl) || asText(pl?.thumbUrl); if (u) out.add(u); });
+    [teamLogo, coachPhoto, competitionLogo].forEach((u) => { if (u) out.add(u); });
+    return Array.from(out);
+  }, [slots, liberos, defensiveSpecialists, teamLogo, coachPhoto, competitionLogo]);
+  const assetsReady = usePreloadedImages(preloadUrls);
+
+  const motionCfg = p.motion || {};
+  const animate = motionCfg.enabled !== false && !reducedMotion;
+  const speed = animationSpeedMultiplier(p.animationSpeed ?? motionCfg.speed);
+  const netDur = animate ? (Number(motionCfg.netMs ?? 420) / 1000) * speed : 0;
+  const cardDur = animate ? (Number(motionCfg.cardMs ?? 480) / 1000) * speed : 0;
+  const stagger = animate ? (Number(motionCfg.staggerMs ?? 80) / 1000) * speed : 0;
+  const liberoDur = animate ? (Number(motionCfg.liberoMs ?? 440) / 1000) * speed : 0;
+
+  // Spec positions (1920x1080 canvas). Card 224x264, centers x=640/960/1280.
+  const CARD_W = 224;
+  const CARD_H = 264;
+  const colCenters: Record<number, number> = { 4: 640, 3: 960, 2: 1280, 5: 640, 6: 960, 1: 1280 };
+  const frontTop = 128;
+  const backTop = 440;
+  const frontRowSlots = slots.filter((s) => s.pos === 4 || s.pos === 3 || s.pos === 2);
+  const backRowSlots = slots.filter((s) => s.pos === 5 || s.pos === 6 || s.pos === 1);
+
+  const offCourtSpecialists = [
+    ...liberos.map((pl: any) => ({ player: pl, isLibero: true, isDefensiveSpecialist: false })),
+    ...defensiveSpecialists.map((pl: any) => ({ player: pl, isLibero: false, isDefensiveSpecialist: true })),
+  ];
+
+  const liberoCenters = offCourtSpecialists.length <= 1 ? [960] : offCourtSpecialists.length === 2 ? [800, 1120] : [760, 960, 1160];
+
+  return (
+    <div
+      data-testid="starting-six-graphic"
+      data-design="shield"
+      data-team={side}
+      data-set={setNumber}
+      data-assets-ready={assetsReady ? 'true' : 'false'}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: 1920,
+        height: 1080,
+        overflow: 'hidden',
+        background: bgMode === 'transparent' ? 'transparent' : (bgColor || SHIELD_COLORS.bgBottom),
+        color: headingColor,
+        fontFamily,
+      }}
+    >
+      {bgMode !== 'transparent' ? (
+        <>
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: bgColor
+                ? 'linear-gradient(165deg, ' + bgColor + ' 0%, #040d19 100%)'
+                : 'radial-gradient(ellipse at 20% 45%, ' + SHIELD_COLORS.bgTop + ' 0%, ' + SHIELD_COLORS.bgMid + ' 35%, ' + SHIELD_COLORS.bgBottom + ' 80%)',
+            }}
+          />
+          {!bgColor ? (
+            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(135deg, transparent 45%, ' + SHIELD_COLORS.bgBottomRight + ' 100%)' }} />
+          ) : null}
+          {showBgImage ? (
+            <>
+              <img
+                src={asText(p.bgImage)!}
+                alt=""
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: p.bgImageFit === 'contain' ? 'contain' : 'cover', objectPosition: asText(p.bgImagePosition) || 'center' }}
+              />
+              <div style={{ position: 'absolute', inset: 0, background: asText(p.overlayColor) || '#000', opacity: overlayOpacity }} />
+            </>
+          ) : null}
+          {/* Soft diagonal light streaks on the left */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'repeating-linear-gradient(115deg, rgba(165, 243, 252, 0.035) 0 28px, transparent 28px 120px)',
+              opacity: 0.55,
+              WebkitMaskImage: 'linear-gradient(90deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.25) 45%, transparent 70%)',
+              maskImage: 'linear-gradient(90deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.25) 45%, transparent 70%)',
+              pointerEvents: 'none',
+            }}
+          />
+          <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 50% 48%, transparent 45%, rgba(2, 8, 16, 0.72) 100%)', pointerEvents: 'none' }} />
+        </>
+      ) : null}
+
+      <ShieldCourtBackdrop accent={accent} animate={animate} netDuration={netDur} netExitDelay={cardDur + stagger * 5 + 0.1} />
+
+      {/* Header top left (x 64-420, y 64-230) */}
+      <div style={{ position: 'absolute', left: 64, top: 64, width: 420, display: 'flex', gap: 16, alignItems: 'flex-start', zIndex: 5 }}>
+        {showLogos ? (
+          <div style={{ width: 88, height: 88, borderRadius: '50%', padding: 4, background: 'rgba(4,20,32,0.9)', border: '3px solid ' + teamColor, boxShadow: '0 0 16px ' + colorWithAlpha(teamColor, 0.45), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+            <TeamLogo src={teamLogo} name={teamName} shortName={asText(team?.shortName) || teamName} color={teamColor} textColor="#fff" size={76} style={{ borderRadius: '50%' }} />
+          </div>
+        ) : null}
+        <div style={{ minWidth: 0 }}>
+          {showHeading ? <div style={{ fontFamily: headingFont, fontSize: 56, fontWeight: 900, fontStyle: 'italic', textTransform: 'uppercase', lineHeight: 0.92, letterSpacing: '0.01em', color: headingColor, whiteSpace: 'nowrap' }}>{titleText}</div> : null}
+          {showTeamNames ? <div data-testid="starting-six-team-name" style={{ marginTop: 6, fontFamily: headingFont, fontSize: 28, fontWeight: 800, textTransform: 'uppercase', color: accent, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{teamName}</div> : null}
+          <div style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '5px 12px', borderRadius: 999, background: 'rgba(4, 20, 32, 0.72)', border: '1px solid ' + colorWithAlpha(accent, 0.55), color: headingColor, fontSize: 13, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+            <span style={{ color: mutedColor }}>Set</span>
+            <span className="tabular-score" style={{ color: accent, fontSize: 16, lineHeight: 1 }}>{setNumber}</span>
+          </div>
+          {subtitleText ? <div style={{ marginTop: 8, fontSize: 14, color: mutedColor, fontWeight: 600 }}>{subtitleText}</div> : null}
+        </div>
+      </div>
+
+      {/* Coach top right (x 1500-1856, y 64) */}
+      <div style={{ position: 'absolute', left: 1500, top: 64, width: 356, display: 'flex', justifyContent: 'flex-end', zIndex: 5 }}>
+        {showCoach ? (
+          <ShieldCoachChip name={coachName} photo={coachPhoto} accent={accent} />
+        ) : null}
+      </div>
+
+      {/* Player cards on court */}
+      {frontRowSlots.map((slot) => {
+        const enterIdx = STARTING_SIX_ENTER_ORDER.indexOf(slot.pos);
+        const delay = netDur + 0.08 + Math.max(0, enterIdx) * stagger;
+        const left = (colCenters[slot.pos] || 960) - CARD_W / 2;
+        return (
+          <div key={'front-' + slot.pos} style={{ position: 'absolute', left, top: frontTop, width: CARD_W, height: CARD_H, zIndex: 10 }}>
+            <ShieldPlayerCard
+              player={slot.player}
+              pos={slot.pos}
+              accent={accent}
+              teamColor={teamColor}
+              teamLogoUrl={teamLogo}
+              teamName={teamName}
+              showLogo={showLogos}
+              showPhoto={showPhotos}
+              showCaptainBadge={showCaptainBadge}
+              cardInfo={cardInfo}
+              scale={CARD_W / 240}
+              animate={animate}
+              delay={delay}
+              exitDelay={Math.max(0, (5 - enterIdx)) * (stagger * 0.5)}
+              duration={cardDur}
+              fontFamily={fontFamily}
+              playerNameFontFamily={playerNameFont}
+              testId="starting-six-player"
+            />
+          </div>
+        );
+      })}
+
+      {backRowSlots.map((slot) => {
+        const enterIdx = STARTING_SIX_ENTER_ORDER.indexOf(slot.pos);
+        const delay = netDur + 0.08 + Math.max(0, enterIdx) * stagger;
+        const left = (colCenters[slot.pos] || 960) - CARD_W / 2;
+        return (
+          <div key={'back-' + slot.pos} style={{ position: 'absolute', left, top: backTop, width: CARD_W, height: CARD_H, zIndex: 10 }}>
+            <ShieldPlayerCard
+              player={slot.player}
+              pos={slot.pos}
+              accent={accent}
+              teamColor={teamColor}
+              teamLogoUrl={teamLogo}
+              teamName={teamName}
+              showLogo={showLogos}
+              showPhoto={showPhotos}
+              showCaptainBadge={showCaptainBadge}
+              cardInfo={cardInfo}
+              scale={CARD_W / 240}
+              animate={animate}
+              delay={delay}
+              exitDelay={Math.max(0, (5 - enterIdx)) * (stagger * 0.5)}
+              duration={cardDur}
+              fontFamily={fontFamily}
+              playerNameFontFamily={playerNameFont}
+              testId="starting-six-player"
+            />
+          </div>
+        );
+      })}
+
+      {/* Libero (and optional DS) outside the court, below end line */}
+      {offCourtSpecialists.length > 0 ? offCourtSpecialists.map((entry, idx) => {
+        const centerX = liberoCenters[idx] ?? (960 + (idx - (offCourtSpecialists.length - 1) / 2) * 220);
+        const left = centerX - CARD_W / 2;
+        return (
+          <div key={(entry.isLibero ? 'lib-' : 'ds-') + idx} style={{ position: 'absolute', left, top: 752, width: CARD_W, height: CARD_H, zIndex: 10 }}>
+            <ShieldPlayerCard
+              player={entry.player}
+              pos={null}
+              isLibero={entry.isLibero}
+              isDefensiveSpecialist={entry.isDefensiveSpecialist}
+              accent={accent}
+              teamColor={teamColor}
+              teamLogoUrl={teamLogo}
+              teamName={teamName}
+              showLogo={showLogos}
+              showPhoto={showPhotos}
+              showCaptainBadge={showCaptainBadge}
+              cardInfo={cardInfo}
+              scale={CARD_W / 240}
+              animate={animate}
+              delay={netDur + 0.08 + 6 * stagger + idx * 0.06}
+              exitDelay={0}
+              duration={liberoDur}
+              fontFamily={fontFamily}
+              playerNameFontFamily={playerNameFont}
+              testId="starting-six-libero"
+            />
+          </div>
+        );
+      }) : null}
+
+      {filledCount === 0 && (
+        <div style={{ position: 'absolute', left: 0, right: 0, top: 500, textAlign: 'center', color: 'rgba(203,213,225,0.72)', fontSize: 18, fontWeight: 700, zIndex: 6 }}>
+          No lineup saved for Set {setNumber} yet.
+        </div>
+      )}
+
+      <div style={{ position: 'absolute', right: 18, bottom: 14, fontSize: 11, color: 'rgba(203,213,225,0.35)', fontWeight: 700, letterSpacing: '0.08em' }} data-testid="starting-six-ready">{assetsReady ? 'ready' : 'loading'}</div>
+    </div>
+  );
+};
+
+export const StartingSixCourtBoth: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+  const p = { ...(scene?.payload || {}), ...(payload || {}) };
+  if (asDesign(p.design) === 'wood') {
+    return <StartingSixCourtBothLegacy match={match} scene={scene} payload={payload} />;
+  }
+
+  const setNumber = Math.max(1, Number(p.resolved?.setNumber || p.setNumber || match?.current_set) || 1);
+  const A = useMemo(() => resolveShieldSlotsAndLiberos(match, 'A', setNumber, p), [match, setNumber, JSON.stringify(p.resolved || null), p.showLibero, p.liberoCount]);
+  const B = useMemo(() => resolveShieldSlotsAndLiberos(match, 'B', setNumber, p), [match, setNumber, JSON.stringify(p.resolved || null), p.showLibero, p.liberoCount]);
+
+  const reducedMotion = useReducedMotion();
+  const cardInfo = asCardInfo(p.cardInfo);
+  const showCaptainBadge = p.showCaptainBadge !== false;
+  const showLogos = p.showLogos !== false;
+  const showPhotos = p.showPhotos !== false;
+  const showCoach = p.showCoach !== false && p.showStaff !== false;
+  const bgMode = p.bgMode === 'transparent' || p.backgroundColor === 'transparent' ? 'transparent' : (p.bgMode === 'image' && p.bgImage ? 'image' : 'solid');
+  const bgColor = asText(p.bgColor) || asText(p.backgroundColor);
+  const fontFamily = asText(p.fontFamily) || '"Barlow Condensed", Inter, sans-serif';
+  const headingColor = asText(p.headingColor) || asText(p.textColor) || SHIELD_COLORS.text;
+
+  const accA = resolveShieldAccent(p, scene, A.team, 'A');
+  const accB = resolveShieldAccent(p, scene, B.team, 'B');
+  const nameA = asText(A.resolved?.name) || asText(A.team?.name) || asText(A.team?.shortName) || 'HOME';
+  const nameB = asText(B.resolved?.name) || asText(B.team?.name) || asText(B.team?.shortName) || 'AWAY';
+  const logoA = asText(A.resolved?.logoUrl) || asText(A.team?.logoUrl);
+  const logoB = asText(B.resolved?.logoUrl) || asText(B.team?.logoUrl);
+  const compLogo = asText(p.resolved?.match?.competitionLogoUrl) || asText((match as any)?.competitionLogoUrl);
+  const tournament = asText(p.resolved?.match?.competition) || asText((match as any)?.tournament) || asText((match as any)?.competitionName);
+
+  const motionCfg = p.motion || {};
+  const animate = motionCfg.enabled !== false && !reducedMotion;
+  const speed = animationSpeedMultiplier(p.animationSpeed ?? motionCfg.speed);
+  const netDur = animate ? 0.42 * speed : 0;
+  const cardDur = animate ? 0.44 * speed : 0;
+  const stagger = animate ? 0.05 * speed : 0;
+
+  const bothReady = A.filledCount === 6 && B.filledCount === 6;
+  const cardScale = 0.62;
+  const liberoScale = 0.58;
+  const cardW = Math.round(240 * cardScale);
+  const cardH = Math.round(300 * cardScale);
+
+  const preloadUrls = useMemo(() => {
+    const out = new Set<string>();
+    [...A.slots, ...B.slots].forEach((s) => { const u = asText(s.player?.photoUrl) || asText(s.player?.thumbUrl); if (u) out.add(u); });
+    [...A.liberos, ...B.liberos].forEach((pl: any) => { const u = asText(pl?.photoUrl) || asText(pl?.thumbUrl); if (u) out.add(u); });
+    [logoA, logoB, compLogo].forEach((u) => { if (u) out.add(u); });
+    return Array.from(out);
+  }, [A.slots, B.slots, A.liberos, B.liberos, logoA, logoB, compLogo]);
+  const assetsReady = usePreloadedImages(preloadUrls);
+
+  return (
+    <div
+      data-testid="starting-six-both-graphic"
+      data-design="shield"
+      data-set={setNumber}
+      data-assets-ready={assetsReady ? 'true' : 'false'}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: 1920,
+        height: 1080,
+        overflow: 'hidden',
+        background: bgMode === 'transparent' ? 'transparent' : (bgColor || SHIELD_COLORS.bgBottom),
+        color: headingColor,
+        fontFamily,
+      }}
+    >
+      {bgMode !== 'transparent' ? (
+        <>
+          <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(165deg, ${SHIELD_COLORS.bgTop} 0%, ${SHIELD_COLORS.bgMid} 52%, ${SHIELD_COLORS.bgBottom} 100%)` }} />
+          <div style={{ position: 'absolute', inset: 0, background: 'repeating-linear-gradient(132deg, rgba(165, 243, 252, 0.04) 0 42px, transparent 42px 136px)' }} />
+          <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 50% 48%, transparent 50%, rgba(2, 8, 16, 0.72) 100%)' }} />
+        </>
+      ) : null}
+
+      <div style={{ position: 'absolute', left: 64, right: 64, top: 38, bottom: 38 }}>
+        <FitFrame minScale={0.7} style={{ width: '100%', height: '100%' }}>
+          <div style={{ width: 1792, height: 1004, display: 'flex', flexDirection: 'column' }}>
+            {/* Slim header for both teams */}
+            <div
+              style={{
+                height: 68,
+                display: 'grid',
+                gridTemplateColumns: '1fr auto 1fr',
+                alignItems: 'center',
+                gap: 20,
+                paddingBottom: 10,
+                borderBottom: `1px solid ${colorWithAlpha(accA.accent, 0.35)}`,
+                flexShrink: 0,
+              }}
+            >
+              <div data-testid="starting-six-team" data-side="A" style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                {showLogos ? (
+                  <div style={{ width: 48, height: 48, borderRadius: '50%', padding: 2, border: `3px solid ${accA.teamColor}`, background: 'rgba(4,20,32,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
+                    <TeamLogo src={logoA} name={nameA} shortName={asText(A.team?.shortName) || nameA} color={accA.teamColor} textColor="#fff" size={40} style={{ borderRadius: '50%' }} />
+                  </div>
+                ) : null}
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 30, fontWeight: 900, textTransform: 'uppercase', lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#fff' }}>{nameA}</div>
+                  {showCoach && asText(A.team?.coachName) ? <div style={{ fontSize: 13, color: SHIELD_COLORS.muted, fontWeight: 700 }}>Coach: {A.team.coachName}</div> : null}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14, justifyContent: 'center' }}>
+                {compLogo ? <img src={compLogo} alt={tournament || ''} style={{ maxHeight: 42, maxWidth: 160, objectFit: 'contain' }} /> : null}
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: 36, fontWeight: 900, fontStyle: 'italic', textTransform: 'uppercase', lineHeight: 0.92 }}>{asText(p.title) || 'Starting Six'}</div>
+                  <div style={{ fontSize: 14, fontWeight: 800, letterSpacing: '0.16em', color: accA.accent }}>SET {setNumber}</div>
+                </div>
+              </div>
+
+              <div data-testid="starting-six-team" data-side="B" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, minWidth: 0 }}>
+                <div style={{ minWidth: 0, textAlign: 'right' }}>
+                  <div style={{ fontSize: 30, fontWeight: 900, textTransform: 'uppercase', lineHeight: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#fff' }}>{nameB}</div>
+                  {showCoach && asText(B.team?.coachName) ? <div style={{ fontSize: 13, color: SHIELD_COLORS.muted, fontWeight: 700 }}>Coach: {B.team.coachName}</div> : null}
+                </div>
+                {showLogos ? (
+                  <div style={{ width: 48, height: 48, borderRadius: '50%', padding: 2, border: `3px solid ${accB.teamColor}`, background: 'rgba(4,20,32,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
+                    <TeamLogo src={logoB} name={nameB} shortName={asText(B.team?.shortName) || nameB} color={accB.teamColor} textColor="#fff" size={40} style={{ borderRadius: '50%' }} />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            {!bothReady ? (
+              <div data-testid="starting-six-incomplete" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ padding: '24px 36px', borderRadius: 14, background: 'rgba(5, 24, 36, 0.9)', border: '2px solid rgba(245, 158, 11, 0.65)', textAlign: 'center' }}>
+                  <div style={{ fontSize: 30, fontWeight: 900, textTransform: 'uppercase', color: '#fde68a' }}>Starting Six Incomplete</div>
+                  <div style={{ marginTop: 8, fontSize: 18, color: '#e2e8f0' }}>
+                    {nameA}: {A.filledCount}/6 · {nameB}: {B.filledCount}/6 for Set {setNumber}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '176px 1fr 176px', alignItems: 'center', gap: 16, paddingTop: 14 }}>
+                {/* Home Libero outside Home's left end line */}
+                <div data-testid="starting-six-libero-left" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+                  {A.liberos.map((pl: any, idx: number) => (
+                    <ShieldPlayerCard
+                      key={String(pl?.playerId || pl?.id || idx)}
+                      player={pl}
+                      isLibero
+                      accent={accA.accent}
+                      teamColor={accA.teamColor}
+                      teamLogoUrl={logoA}
+                      teamName={nameA}
+                      showLogo={showLogos}
+                      showPhoto={showPhotos}
+                      showCaptainBadge={showCaptainBadge}
+                      cardInfo={cardInfo}
+                      scale={liberoScale}
+                      animate={animate}
+                      delay={animate ? netDur + 6 * stagger + idx * stagger : 0}
+                      duration={cardDur}
+                      fontFamily={fontFamily}
+                      testId="starting-six-libero"
+                    />
+                  ))}
+                </div>
+
+                {/* Landscape court with vertical center net and Stage 53 position map */}
+                <div style={{ position: 'relative', width: '100%', height: 876 }}>
+                  <ShieldLandscapeCourtBackdrop accentA={accA.teamColor} accentB={accB.teamColor} animate={animate} netDuration={netDur} />
+                  {A.slots.map((slot, idx) => {
+                    const xy = getBothTeamsCourtPoint('A', slot.pos);
+                    return (
+                      <div key={`A-${slot.pos}`} style={{ position: 'absolute', left: `${xy.x}%`, top: `${xy.y}%`, marginLeft: -Math.round(cardW / 2), marginTop: -Math.round(cardH / 2), zIndex: 4 }}>
+                        <ShieldPlayerCard
+                          player={slot.player}
+                          pos={slot.pos}
+                          accent={accA.accent}
+                          teamColor={accA.teamColor}
+                          teamLogoUrl={logoA}
+                          teamName={nameA}
+                          showLogo={showLogos}
+                          showPhoto={showPhotos}
+                          showCaptainBadge={showCaptainBadge}
+                          cardInfo={cardInfo}
+                          scale={cardScale}
+                          animate={animate}
+                          delay={animate ? netDur * 0.5 + idx * stagger : 0}
+                          duration={cardDur}
+                          fontFamily={fontFamily}
+                        />
+                      </div>
+                    );
+                  })}
+                  {B.slots.map((slot, idx) => {
+                    const xy = getBothTeamsCourtPoint('B', slot.pos);
+                    return (
+                      <div key={`B-${slot.pos}`} style={{ position: 'absolute', left: `${xy.x}%`, top: `${xy.y}%`, marginLeft: -Math.round(cardW / 2), marginTop: -Math.round(cardH / 2), zIndex: 4 }}>
+                        <ShieldPlayerCard
+                          player={slot.player}
+                          pos={slot.pos}
+                          accent={accB.accent}
+                          teamColor={accB.teamColor}
+                          teamLogoUrl={logoB}
+                          teamName={nameB}
+                          showLogo={showLogos}
+                          showPhoto={showPhotos}
+                          showCaptainBadge={showCaptainBadge}
+                          cardInfo={cardInfo}
+                          scale={cardScale}
+                          animate={animate}
+                          delay={animate ? netDur * 0.5 + idx * stagger : 0}
+                          duration={cardDur}
+                          fontFamily={fontFamily}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Away Libero outside Away's right end line */}
+                <div data-testid="starting-six-libero-right" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+                  {B.liberos.map((pl: any, idx: number) => (
+                    <ShieldPlayerCard
+                      key={String(pl?.playerId || pl?.id || idx)}
+                      player={pl}
+                      isLibero
+                      accent={accB.accent}
+                      teamColor={accB.teamColor}
+                      teamLogoUrl={logoB}
+                      teamName={nameB}
+                      showLogo={showLogos}
+                      showPhoto={showPhotos}
+                      showCaptainBadge={showCaptainBadge}
+                      cardInfo={cardInfo}
+                      scale={liberoScale}
+                      animate={animate}
+                      delay={animate ? netDur + 6 * stagger + idx * stagger : 0}
+                      duration={cardDur}
+                      fontFamily={fontFamily}
+                      testId="starting-six-libero"
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </FitFrame>
+      </div>
     </div>
   );
 };
@@ -1808,11 +2419,409 @@ export const TopPerformersGraphic = TopPerformersScene;
 export const PlayerLeaderboardGraphic = PlayerLeaderboardScene;
 export const FinalMatchResultGraphic = (props: any) => <FinalScene {...props} />;
 
+/* ── New professional Starting Six broadcast graphic (replaces legacy court presentation) ── */
+
+type ResolvedTeam = any;
+type ResolvedPayload = { setNumber: number; mode: 'home'|'away'|'both'; match: any; home: ResolvedTeam; away: ResolvedTeam };
+
+function asHexColor(v: any, fallback: string) {
+  const s = asText(v);
+  return s && /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s) ? s : fallback;
+}
+
+function normalizeStaff(team: any): Array<{ role: string; name: string; photoUrl?: string | null }> {
+  const out: Array<{ role: string; name: string; photoUrl?: string | null }> = [];
+  const push = (role: string, name: any, photoUrl?: any) => {
+    const n = asText(name);
+    if (!n) return;
+    out.push({ role, name: n, photoUrl: asText(photoUrl) });
+  };
+  push('Team Manager', team?.managerName, team?.managerPhotoUrl);
+  push('Assistant Manager', team?.assistantManagerName, team?.assistantManagerPhotoUrl);
+  push('Head Coach', team?.coachName, team?.coachPhotoUrl);
+  push('Assistant Coach', team?.assistantCoachName, team?.assistantCoachPhotoUrl);
+  const staff = Array.isArray(team?.staff) ? team.staff : [];
+  for (const m of staff) {
+    const role = asText(m?.role);
+    const name = asText(m?.name);
+    if (!role || !name) continue;
+    const low = role.toLowerCase();
+    if (out.some((x) => x.role.toLowerCase() === low && x.name.toLowerCase() === name.toLowerCase())) continue;
+    if (['manager', 'assistant manager', 'head coach', 'assistant coach', 'coach'].includes(low)) continue;
+    out.push({ role, name, photoUrl: asText(m?.photoUrl) });
+  }
+  return out;
+}
+
+function resolvedTeamFromMatch(match: AnyMatch, side: 'A'|'B', setNumber: number): ResolvedTeam {
+  const team = (match as any)?.teams?.[side] || {};
+  const slots = startingSixLineup(team, setNumber).map((s) => ({
+    pos: s.pos,
+    playerId: (s.player as any)?.id || (s.player as any)?.playerId || null,
+    jerseyNumber: (s.player as any)?.jerseyNumber ?? (s.player as any)?.number ?? null,
+    name: asText((s.player as any)?.name) || asText((s.player as any)?.displayName) || '',
+    position: asText((s.player as any)?.position),
+    isCaptain: !!(s.player as any)?.isCaptain,
+    isLibero: !!(s.player as any)?.isLibero,
+    photoUrl: asText((s.player as any)?.photoUrl) || asText((s.player as any)?.thumbUrl) || asText((s.player as any)?.imageUrl),
+    thumbUrl: asText((s.player as any)?.thumbUrl) || asText((s.player as any)?.photoUrl) || null,
+  }));
+  const roster = [...(Array.isArray(team?.roster) ? team.roster : []), ...(Array.isArray(team?.bench) ? team.bench : [])]
+    .filter((p: any, index: number, list: any[]) => {
+      const id = String(p?.id || p?.playerId || index);
+      return list.findIndex((other: any, otherIndex: number) => String(other?.id || other?.playerId || otherIndex) === id) === index;
+    });
+  const onCourtIds = new Set(slots.map((s: any) => String(s.playerId || '')).filter(Boolean));
+  const liberos = roster.filter((p: any) => p?.isLibero && !onCourtIds.has(String(p?.id || p?.playerId || ''))).map((p: any) => ({
+    playerId: p?.id || p?.playerId || null,
+    jerseyNumber: p?.jerseyNumber ?? p?.number ?? null,
+    name: asText(p?.name) || asText(p?.displayName) || '',
+    position: asText(p?.position),
+    isCaptain: !!p?.isCaptain,
+    isLibero: true,
+    photoUrl: asText(p?.photoUrl) || asText(p?.thumbUrl) || asText(p?.imageUrl),
+    thumbUrl: asText(p?.thumbUrl) || asText(p?.photoUrl) || null,
+  }));
+  return {
+    side, teamId: team?.id || null,
+    name: asText(team?.name) || asText(team?.shortName) || (side === 'A' ? 'Home Team' : 'Away Team'),
+    shortName: asText(team?.shortName),
+    logoUrl: asText(team?.logoUrl),
+    primaryColor: asText(team?.primaryColor),
+    secondaryColor: asText(team?.secondaryColor),
+    textColor: asText(team?.textColor),
+    coachName: asText(team?.coachName),
+    coachPhotoUrl: asText(team?.coachPhotoUrl),
+    assistantCoachName: asText(team?.assistantCoachName),
+    assistantCoachPhotoUrl: asText(team?.assistantCoachPhotoUrl),
+    managerName: asText(team?.managerName),
+    assistantManagerName: asText(team?.assistantManagerName),
+    staff: Array.isArray(team?.staff) ? team.staff : [],
+    slots, starters: slots, liberos,
+  };
+}
+
+function pickResolved(match: AnyMatch, scene: AnyScene, payload: any): ResolvedPayload {
+  const p = { ...(scene?.payload || {}), ...(payload || {}) };
+  const r = p.resolved || null;
+  const setNumber = Math.max(1, Number(r?.setNumber || p.setNumber || match?.current_set) || 1);
+  const rawMode = String(r?.mode || p.mode || p.team || p.side || 'both').toLowerCase();
+  const mode: 'home'|'away'|'both' = rawMode === 'a' || rawMode === 'home' ? 'home' : rawMode === 'b' || rawMode === 'away' ? 'away' : 'both';
+  const home = r?.home || resolvedTeamFromMatch(match, 'A', setNumber);
+  const away = r?.away || resolvedTeamFromMatch(match, 'B', setNumber);
+  const matchMeta = r?.match || {
+    setNumber,
+    competition: asText((match as any)?.tournament) || asText((match as any)?.competition?.name),
+    tournament: asText((match as any)?.tournament),
+    division: asText((match as any)?.division),
+    matchNumber: (match as any)?.matchNumber ?? null,
+    court: asText((match as any)?.court) || asText((match as any)?.venue),
+    venue: asText((match as any)?.venue),
+  };
+  return { setNumber, mode, match: matchMeta, home, away };
+}
+
+function displayName(p: any) { return asText(p?.name) || asText(p?.displayName) || ''; }
+
+const StartingSixPlayerCard: React.FC<{ player: any; index: number; accent: string; cfg: any }> = ({ player, index, accent, cfg }) => {
+  const name = displayName(player) || `Player ${index + 1}`;
+  const jersey = formatJersey(player?.jerseyNumber ?? player?.number);
+  const pos = asText(player?.position) || '—';
+  const photo = asText(player?.photoUrl) || asText(player?.thumbUrl);
+  const missing = !displayName(player) && player?.jerseyNumber == null && !player?.playerId;
+  return (
+    <motion.div data-testid="starting-six-player" data-player-id={player?.playerId || player?.id || ''} data-jersey={jersey} initial={{ opacity: 0, y: 26 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: EASE, delay: 0.08 + index * 0.05 }}
+      style={{ background: cfg.cardBg, border: cfg.cardBorderWidth > 0 ? `${cfg.cardBorderWidth}px solid ${cfg.cardBorder}` : 'none', borderRadius: cfg.cardRadius, overflow: 'hidden', minWidth: 0, boxShadow: cfg.cardStyle === 'minimal' || cfg.cardStyle === 'outline' ? 'none' : '0 18px 40px rgba(0,0,0,0.28)' }}>
+      <div style={{ position: 'relative', height: cfg.photoH, background: 'linear-gradient(180deg, rgba(255,255,255,0.08), rgba(0,0,0,0.35))', padding: cfg.imageFrameWidth ? cfg.imageFrameWidth : 0 }}>
+        {photo && cfg.showPhotos ? (
+          <img src={photo} alt={name} style={{ width: '100%', height: '100%', objectFit: cfg.imageFit as any, objectPosition: cfg.imagePosition, display: 'block', borderRadius: cfg.photoRadius, border: cfg.imageFrameWidth ? `${cfg.imageFrameWidth}px solid ${cfg.imageFrameColor || accent}` : undefined }} onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />
+        ) : (
+          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: cfg.photoRadius, background: `linear-gradient(180deg, ${colorWithAlpha(accent,0.28)}, rgba(0,0,0,0.25))` }}>
+            <span style={{ fontSize: 72, fontWeight: cfg.headingWeight || 900, color: 'rgba(255,255,255,0.22)', fontFamily: cfg.headingFontFamily }}>{jersey || '—'}</span>
+          </div>
+        )}
+        <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, transparent 45%, rgba(0,0,0,0.78) 100%)' }} />
+        <div style={{ position: 'absolute', top: 12, left: 12, background: accent, color: '#081018', minWidth: 52, padding: '6px 10px', fontSize: 28, fontWeight: 900, lineHeight: 1, textAlign: 'center', fontFamily: cfg.headingFontFamily, boxShadow: '0 8px 18px rgba(0,0,0,0.35)' }}>{jersey}</div>
+        <div style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(0,0,0,0.55)', color: '#fff', padding: '6px 10px', fontSize: 15, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', border: '1px solid rgba(255,255,255,0.16)' }}>{pos}</div>
+        {player?.isCaptain ? <div style={{ position: 'absolute', bottom: 12, right: 12, width: 30, height: 30, borderRadius: 999, background: '#f59e0b', color: '#111827', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, fontWeight: 900 }}>C</div> : null}
+      </div>
+      <div style={{ padding: '14px 14px 16px', borderTop: `3px solid ${accent}`, textAlign: cfg.textAlign as any }}>
+        <div style={{ fontSize: cfg.nameSize, fontWeight: cfg.playerNameWeight, lineHeight: cfg.lineHeight || 1.02, letterSpacing: cfg.playerNameLetterSpacing ? `${cfg.playerNameLetterSpacing}px` : undefined, textTransform: 'uppercase', color: cfg.headingColor, fontFamily: cfg.playerNameFontFamily, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={name}>{name}</div>
+        <div style={{ marginTop: 6, fontSize: cfg.bodySize || 15, fontWeight: 700, letterSpacing: `${cfg.letterSpacing ?? 2}px`, color: cfg.mutedColor, textTransform: 'uppercase' }}>{missing ? 'Slot not set' : (asText(player?.position) || 'Starting player')}</div>
+      </div>
+    </motion.div>
+  );
+};
+
+const StaffPill: React.FC<{ role: string; name: string; accent: string; cfg: any; prominent?: boolean }> = ({ role, name, accent, cfg, prominent }) => (
+  <div data-testid="starting-six-staff" data-role={role} style={{ minWidth: 0, padding: prominent ? '12px 16px' : '10px 14px', background: cfg.staffPanelBg, border: cfg.cardBorderWidth > 0 ? `${cfg.cardBorderWidth}px solid ${cfg.cardBorder}` : 'none', borderLeft: `5px solid ${accent}`, borderRadius: 10 }}>
+    <div style={{ fontSize: cfg.bodySize ? Math.max(9, cfg.bodySize - 4) : 12, fontWeight: 800, letterSpacing: `${Math.min(4, cfg.headingLetterSpacing ?? 3)}px`, color: cfg.mutedColor, textTransform: 'uppercase', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{role}</div>
+    <div style={{ marginTop: 4, fontSize: prominent ? (cfg.headingSize ? Math.max(16, Math.round(cfg.headingSize * 0.35)) : 24) : 20, fontWeight: cfg.headingWeight, color: cfg.headingColor, lineHeight: 1.1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: cfg.headingFontFamily }}>{name}</div>
+  </div>
+);
+
+const StartingSixTeamPanel: React.FC<{ team: ResolvedTeam; sideLabel: string; setNumber: number; cfg: any; compact?: boolean }> = ({ team, sideLabel, setNumber, cfg, compact }) => {
+  const accent = asHexColor(team?.primaryColor, cfg.accentFallback);
+  const starters = (Array.isArray(team?.starters) && team.starters.length ? team.starters : Array.isArray(team?.slots) ? team.slots : []).slice(0, 6);
+  while (starters.length < 6) starters.push(null);
+  const liberos = Array.isArray(team?.liberos) ? team.liberos : [];
+  const staff = normalizeStaff(team);
+  const primaryStaff = staff.filter((s) => ['Team Manager', 'Assistant Manager', 'Head Coach', 'Assistant Coach'].includes(s.role));
+  const extraStaff = staff.filter((s) => !['Team Manager', 'Assistant Manager', 'Head Coach', 'Assistant Coach'].includes(s.role));
+  const displayStaff = [...primaryStaff, ...extraStaff].slice(0, compact ? 4 : 6);
+  const columns = compact ? 3 : cfg.cardColumns;
+  return (
+    <div data-testid="starting-six-team" data-side={team?.side || ''} style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: compact ? 14 : Math.max(10, cfg.cardGap || 18) }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 18, minWidth: 0, flexDirection: cfg.cardAlign === 'right' ? 'row-reverse' : 'row' }}>
+        {cfg.showLogos ? <TeamLogoPlate team={{ ...team, logoUrl: team?.logoUrl }} shape={cfg.plateShape} size={compact ? 72 : 86} accent={accent} /> : null}
+        <div style={{ minWidth: 0, flex: 1, textAlign: cfg.cardAlign as any }}>
+          {cfg.showHeading ? <div style={{ fontSize: compact ? 16 : 18, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 3}px`, color: accent, textTransform: 'uppercase' }}>{sideLabel} • STARTING SIX • SET {setNumber}</div> : null}
+          {cfg.showTeamNames ? <div style={{ fontSize: compact ? 52 : (cfg.headingSize || 68), fontWeight: cfg.headingWeight, lineHeight: cfg.lineHeight || 0.92, letterSpacing: cfg.headingLetterSpacing ? `${cfg.headingLetterSpacing}px` : undefined, textTransform: 'uppercase', color: cfg.headingColor, fontFamily: cfg.headingFontFamily, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{team?.name || 'Team'}</div> : null}
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: compact ? 12 : Math.max(6, cfg.cardGap || 14) }}>
+        {starters.map((pl: any, i: number) => <StartingSixPlayerCard key={String(pl?.playerId || pl?.id || i)} player={pl} index={i} accent={accent} cfg={{ ...cfg, photoH: compact ? 250 : 330, nameSize: compact ? 28 : (cfg.playerNameSize || 30) }} />)}
+      </div>
+      {(cfg.showLibero || cfg.showStaff) ? (
+        <div style={{ display: 'grid', gridTemplateColumns: compact || !(cfg.showLibero && cfg.showStaff) ? '1fr' : 'minmax(280px, 0.9fr) minmax(0, 2.1fr)', gap: Math.max(8, cfg.cardGap || 14), alignItems: 'stretch' }}>
+          {cfg.showLibero ? (
+            <div style={{ background: cfg.staffPanelBg, border: cfg.cardBorderWidth > 0 ? `${cfg.cardBorderWidth}px solid ${cfg.cardBorder}` : 'none', borderRadius: Math.min(28, Math.max(0, cfg.cardRadius || 14)), padding: 14, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 3}px`, color: asHexColor(cfg.liberoHighlight, accent), textTransform: 'uppercase', marginBottom: 10 }}>Libero</div>
+              {liberos.length ? (
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {liberos.slice(0, 2).map((pl: any, i: number) => {
+                    const photo = asText(pl?.photoUrl) || asText(pl?.thumbUrl);
+                    return (
+                      <div key={String(pl?.playerId || pl?.id || i)} data-testid="starting-six-libero" style={{ display: 'grid', gridTemplateColumns: '72px minmax(0,1fr)', gap: 12, alignItems: 'center', background: 'rgba(0,0,0,0.18)', border: `1px solid ${cfg.cardBorder}`, borderLeft: `5px solid ${asHexColor(cfg.liberoHighlight, accent)}`, borderRadius: 10, padding: 8 }}>
+                        <div style={{ width: 72, height: 72, borderRadius: cfg.photoRadius, overflow: 'hidden', background: 'rgba(255,255,255,0.08)' }}>
+                          {photo && cfg.showPhotos ? <img src={photo} alt={displayName(pl)} style={{ width:'100%', height:'100%', objectFit: cfg.imageFit as any, objectPosition: cfg.imagePosition }} onError={(e:any)=>{e.currentTarget.style.display='none';}} /> : <div style={{width:'100%',height:'100%',display:'flex',alignItems:'center',justifyContent:'center',fontSize:24,fontWeight:cfg.headingWeight,color:'#fff'}}>{formatJersey(pl?.jerseyNumber)}</div>}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.18em', color: asHexColor(cfg.liberoHighlight, accent) }}>LIBERO</div>
+                          <div style={{ fontSize: cfg.playerNameSize ? Math.max(18, cfg.playerNameSize - 4) : 26, fontWeight: cfg.playerNameWeight, color: cfg.headingColor, lineHeight: cfg.lineHeight || 1.05, textTransform: 'uppercase', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: cfg.headingFontFamily }}>{displayName(pl) || 'Libero'}</div>
+                          <div style={{ fontSize: cfg.bodySize || 14, color: cfg.mutedColor, fontWeight: 700 }}>#{formatJersey(pl?.jerseyNumber)} {pl?.position ? `• ${pl.position}` : ''}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : <div style={{ fontSize: 16, color: cfg.mutedColor, padding: '10px 0' }}>No libero assigned</div>}
+            </div>
+          ) : null}
+          {cfg.showStaff ? (
+            <div style={{ background: cfg.staffPanelBg, border: cfg.cardBorderWidth > 0 ? `${cfg.cardBorderWidth}px solid ${cfg.cardBorder}` : 'none', borderRadius: Math.min(28, Math.max(0, cfg.cardRadius || 14)), padding: 14, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 3}px`, color: cfg.mutedColor, textTransform: 'uppercase', marginBottom: 10 }}>Team Management & Staff</div>
+              {displayStaff.length ? (
+                <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(2, minmax(0,1fr))' : 'repeat(4, minmax(0,1fr))', gap: 10 }}>
+                  {displayStaff.map((s, i) => <StaffPill key={`${s.role}-${s.name}-${i}`} role={s.role} name={s.name} accent={i < 2 ? accent : 'rgba(255,255,255,0.5)'} cfg={cfg} prominent={i < 2} />)}
+                </div>
+              ) : <div style={{ fontSize: 16, color: cfg.mutedColor, padding: '10px 0' }}>No team staff assigned</div>}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+function buildStartingSixCfg(p: any, fallbackAccent: string) {
+  const accent = asHexColor(p.accentColor, fallbackAccent);
+  const bgMode = p.bgMode === 'transparent' || p.bgMode === 'image' ? p.bgMode : (asText(p.bgImage) ? 'image' : 'solid');
+  const bgColor = asText(p.backgroundColor) === 'transparent'
+    ? 'transparent'
+    : (asText(p.bgColor) || asText(p.backgroundColor) || STARTING_SIX_COLORS.background);
+  const bgImage = asText(p.bgImage) || asText(p.backgroundImage);
+  const showBgImage = bgMode === 'image' && p.showBgImage !== false && !!bgImage;
+  const overlayColor = asText(p.overlayColor) || '#000000';
+  const overlayOpacity = clamp(num(p.overlayOpacity, 0.48), 0, 0.95);
+  const textColor = asText(p.textColor) || STARTING_SIX_COLORS.text;
+  const headingColor = asText(p.headingColor) || textColor;
+  const mutedColor = asText(p.mutedColor) || STARTING_SIX_COLORS.muted;
+  const fontFamily = asText(p.fontFamily) || '"Barlow Condensed", Inter, sans-serif';
+  const headingFontFamily = asText(p.headingFontFamily) || fontFamily;
+  const playerNameFontFamily = asText(p.playerNameFontFamily) || headingFontFamily;
+  const cardStyle = ['solid', 'outline', 'minimal'].includes(String(p.cardStyle)) ? String(p.cardStyle) : 'glass';
+  const cardBg = asText(p.cardBg) || asText(p.playerCardBackground)
+    || (cardStyle === 'solid' ? '#121826' : cardStyle === 'outline' || cardStyle === 'minimal' ? 'transparent' : 'rgba(255,255,255,0.06)');
+  const cardBorder = asText(p.cardBorder) || asText(p.playerCardBorder) || 'rgba(255,255,255,0.14)';
+  const cardBorderWidth = cardStyle === 'minimal' ? 0 : clamp(num(p.cardBorderWidth, 1), 0, 12);
+  const cardRadius = clamp(num(p.cardRadius, 14), 0, 28);
+  const imageFit = p.imageFit === 'contain' ? 'contain' : 'cover';
+  const imagePosition = asText(p.imagePosition) || 'center 18%';
+  const imageShape = ['square', 'circle', 'cutout'].includes(String(p.imageShape)) ? String(p.imageShape) : 'rounded';
+  const imageRadius = clamp(num(p.imageRadius, 0), 0, 80);
+  const photoRadius = imageShape === 'circle' ? 999 : imageShape === 'square' ? 0 : Math.max(imageRadius, cardRadius);
+  return {
+    accent, bgMode, bgColor, bgImage, showBgImage, overlayColor, overlayOpacity, textColor, headingColor, mutedColor,
+    fontFamily, headingFontFamily, playerNameFontFamily, cardBg, cardBorder, cardBorderWidth, cardRadius, cardStyle,
+    imageFit, imagePosition, imageShape, photoRadius,
+    imageFrameColor: asText(p.imageFrameColor),
+    imageFrameWidth: clamp(num(p.imageFrameWidth, 0), 0, 20),
+    headingSize: num(p.headingSize, 0) || null,
+    bodySize: num(p.bodySize, 0) || null,
+    playerNameSize: num(p.playerNameSize, 0) || null,
+    playerNameWeight: clamp(num(p.fontWeight, 0), 100, 900) || 900,
+    headingWeight: clamp(num(p.headingWeight, 0), 100, 900) || 900,
+    textAlign: ['center', 'right'].includes(String(p.textAlign)) ? String(p.textAlign) : 'left',
+    cardAlign: ['center', 'right'].includes(String(p.cardAlign)) ? String(p.cardAlign) : 'left',
+    letterSpacing: p.letterSpacing != null && p.letterSpacing !== '' ? num(p.letterSpacing, 0) : null,
+    headingLetterSpacing: p.headingLetterSpacing != null && p.headingLetterSpacing !== '' ? num(p.headingLetterSpacing, 0) : null,
+    lineHeight: num(p.lineHeight, 0) || null,
+    cardGap: num(p.cardGap, 0) || 0,
+    cardColumns: Number(p.cardColumns) === 3 ? 3 : 6,
+    showLogos: p.showLogos !== false,
+    showPhotos: p.showPhotos !== false,
+    showHeading: p.showHeading !== false,
+    showTeamNames: p.showTeamNames !== false,
+    showLibero: p.showLibero !== false,
+    showStaff: p.showStaff !== false,
+    plateShape: asPlateShape(p.plateShape),
+    liberoHighlight: asHexColor(p.liberoHighlightColor, accent),
+    staffPanelBg: asText(p.staffPanelBg) || 'rgba(255,255,255,0.05)',
+    title: asText(p.title) || 'Starting Six',
+    subtitle: asText(p.subtitle),
+    note: asText(p.note),
+    footer: asText(p.footer),
+    accentFallback: accent,
+  };
+}
+
+export const StartingSixGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+  const p = { ...(scene?.payload || {}), ...(payload || {}) };
+  const resolved = pickResolved(match, scene, payload);
+  const mode = resolved.mode === 'both' ? ((String(p.team || p.side || 'A').toUpperCase() === 'B' || String(p.team || p.side || '').toUpperCase() === 'AWAY') ? 'away' : 'home') : resolved.mode;
+  const team = mode === 'away' ? resolved.away : resolved.home;
+  const sideLabel = mode === 'away' ? 'AWAY' : 'HOME';
+  const cfg = buildStartingSixCfg(p, asHexColor(team?.primaryColor, mode === 'away' ? '#c084fc' : '#38bdf8'));
+  const setNumber = resolved.setNumber;
+  const matchMeta = resolved.match || {};
+  const comp = asText(matchMeta.competition) || asText(matchMeta.tournament) || asText((match as any)?.tournament) || 'MATCH';
+  const subtitleParts = [asText(matchMeta.venue) || asText(matchMeta.court), asText(matchMeta.division)].filter(Boolean);
+  const subtitleLine = cfg.subtitle || subtitleParts.join(' • ');
+  const paddingY = clamp(num(p.contentPadding, SAFE.y), 24, 110);
+  const paddingX = clamp(num(p.contentPadding, SAFE.x), 24, 140);
+  return (
+    <div data-testid="starting-six-graphic" style={{ position: 'absolute', inset: 0, width: 1920, height: 1080, overflow: 'hidden', color: cfg.textColor, fontFamily: cfg.fontFamily, background: cfg.bgMode === 'transparent' ? 'transparent' : cfg.bgColor }}>
+      {cfg.showBgImage ? <img src={cfg.bgImage!} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: asText(p.bgImageFit) === 'contain' ? 'contain' : 'cover', objectPosition: asText(p.bgImagePosition) || 'center' }} /> : null}
+      {cfg.bgMode !== 'transparent' || cfg.showBgImage ? <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(135deg, ${cfg.overlayColor} 0%, rgba(0,0,0,${Math.max(0, cfg.overlayOpacity - 0.12)}) 55%, rgba(0,0,0,${cfg.overlayOpacity}) 100%)` }} /> : null}
+      <div style={{ position: 'absolute', inset: 0, background: `radial-gradient(ellipse at top left, ${colorWithAlpha(asHexColor(team?.primaryColor, cfg.accent), 0.28)}, transparent 45%)` }} />
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 8, background: `linear-gradient(90deg, ${asHexColor(team?.primaryColor, cfg.accent)}, ${asHexColor(team?.secondaryColor, '#ffffff')})` }} />
+      <div style={{ position: 'relative', zIndex: 2, height: '100%', padding: `${paddingY}px ${paddingX}px ${Math.max(20, paddingY - 6)}px`, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24 }}>
+          <div style={{ textAlign: cfg.cardAlign as any }}>
+            <div style={{ fontSize: cfg.bodySize || 18, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 5}px`, color: cfg.mutedColor, textTransform: 'uppercase' }}>{comp}</div>
+            {cfg.showHeading ? <div style={{ marginTop: 4, fontSize: cfg.headingSize || 72, fontWeight: cfg.headingWeight, lineHeight: cfg.lineHeight || 0.88, letterSpacing: cfg.headingLetterSpacing ? `${cfg.headingLetterSpacing}px` : undefined, textTransform: 'uppercase', fontFamily: cfg.headingFontFamily, color: cfg.headingColor }}>{cfg.title}</div> : null}
+            {subtitleLine ? <div style={{ marginTop: 8, fontSize: cfg.bodySize || 24, color: cfg.mutedColor, fontWeight: 600 }}>{subtitleLine}</div> : null}
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ display: 'inline-block', padding: '10px 18px', background: asHexColor(team?.primaryColor, cfg.accent), color: '#081018', fontSize: cfg.bodySize || 24, fontWeight: 900, letterSpacing: '0.14em', textTransform: 'uppercase' }}>Set {setNumber}</div>
+            {matchMeta.matchNumber ? <div style={{ marginTop: 10, fontSize: 20, color: cfg.mutedColor, fontWeight: 700, letterSpacing: '0.12em' }}>MATCH {matchMeta.matchNumber}</div> : null}
+          </div>
+        </div>
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <StartingSixTeamPanel team={team} sideLabel={sideLabel} setNumber={setNumber} cfg={{ ...cfg, accentFallback: asHexColor(team?.primaryColor, cfg.accent) }} />
+        </div>
+        {cfg.note || cfg.footer ? <div style={{ display: 'flex', justifyContent: 'space-between', gap: 24, fontSize: cfg.bodySize ? Math.max(12, cfg.bodySize - 6) : 18, color: cfg.mutedColor, borderTop: `1px solid ${asText(p.separatorColor) || 'rgba(255,255,255,0.12)'}`, paddingTop: 10 }}><span>{cfg.note}</span><span>{cfg.footer}</span></div> : null}
+      </div>
+    </div>
+  );
+};
+
+export const StartingSixBothGraphic: React.FC<{ match: AnyMatch; scene?: AnyScene; payload?: any }> = ({ match, scene, payload }) => {
+  const p = { ...(scene?.payload || {}), ...(payload || {}) };
+  const resolved = pickResolved(match, scene, payload);
+  const cfg = buildStartingSixCfg(p, '#38bdf8');
+  const setNumber = resolved.setNumber;
+  const matchMeta = resolved.match || {};
+  const comp = asText(matchMeta.competition) || asText(matchMeta.tournament) || asText((match as any)?.tournament) || 'MATCH';
+  const subtitleParts = [asText(matchMeta.venue) || asText(matchMeta.court), asText(matchMeta.division)].filter(Boolean);
+  const TeamMini: React.FC<{ team: ResolvedTeam; sideLabel: string; align: 'left'|'right' }> = ({ team, sideLabel, align }) => {
+    const teamOverride = align === 'left' ? asText(p.teamAColor) : asText(p.teamBColor);
+    const accent = asHexColor(teamOverride, asHexColor(team?.primaryColor, align === 'left' ? '#38bdf8' : '#c084fc'));
+    const starters = (Array.isArray(team?.starters) && team.starters.length ? team.starters : Array.isArray(team?.slots) ? team.slots : []).slice(0, 6);
+    while (starters.length < 6) starters.push(null);
+    const liberos = Array.isArray(team?.liberos) ? team.liberos : [];
+    const staff = normalizeStaff(team).slice(0, 4);
+    // Two rows of three keeps the combined frame balanced: each team gets a
+    // generous 6-player block instead of six cramped cards above empty space.
+    const panelCols = 3 as number;
+    return (
+      <div data-testid="starting-six-team" data-side={team?.side || (align === 'left' ? 'A' : 'B')} style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: Math.max(8, cfg.cardGap || 12), background: 'rgba(255,255,255,0.03)', border: cfg.cardBorderWidth > 0 ? `${cfg.cardBorderWidth}px solid ${cfg.cardBorder}` : 'none', borderRadius: Math.min(36, Math.max(0, cfg.cardRadius || 18)), padding: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexDirection: align === 'right' ? 'row-reverse' : 'row' }}>
+          {cfg.showLogos ? <TeamLogo src={asText(team?.logoUrl)} name={team?.name || sideLabel} shortName={team?.shortName || team?.name || sideLabel} color={accent} textColor="#081018" size={72} /> : null}
+          <div style={{ minWidth: 0, textAlign: align === 'right' ? 'right' : 'left' }}>
+            {cfg.showHeading ? <div style={{ fontSize: cfg.bodySize ? Math.max(10, cfg.bodySize - 6) : 14, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 3}px`, color: accent, textTransform: 'uppercase' }}>{sideLabel}</div> : null}
+            {cfg.showTeamNames ? <div style={{ fontSize: cfg.headingSize ? Math.round(cfg.headingSize * 0.62) : 44, fontWeight: cfg.headingWeight, lineHeight: cfg.lineHeight || 0.95, letterSpacing: cfg.headingLetterSpacing ? `${cfg.headingLetterSpacing}px` : undefined, textTransform: 'uppercase', color: cfg.headingColor, fontFamily: cfg.headingFontFamily, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{team?.name || sideLabel}</div> : null}
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${panelCols}, minmax(0, 1fr))`, gap: Math.max(6, cfg.cardGap || 10) }}>
+          {starters.map((pl: any, i: number) => <StartingSixPlayerCard key={String(pl?.playerId || pl?.id || `${sideLabel}-${i}`)} player={pl} index={i} accent={accent} cfg={{ ...cfg, photoH: panelCols === 6 ? 130 : 190, nameSize: panelCols === 6 ? 18 : 22 }} />)}
+        </div>
+        {(cfg.showLibero || cfg.showStaff) ? (
+          <div style={{ display: 'grid', gridTemplateColumns: cfg.showLibero && cfg.showStaff ? 'minmax(0, 0.9fr) minmax(0, 1.1fr)' : '1fr', gap: Math.max(6, cfg.cardGap || 10) }}>
+            {cfg.showLibero ? <div style={{ background: cfg.staffPanelBg, border: cfg.cardBorderWidth > 0 ? `${cfg.cardBorderWidth}px solid ${cfg.cardBorder}` : 'none', borderRadius: 12, padding: 10 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 2}px`, color: accent, textTransform: 'uppercase', marginBottom: 8 }}>Libero</div>
+              {liberos.length ? liberos.slice(0,1).map((pl: any, i: number) => (
+                <div key={String(pl?.playerId || i)} style={{ display:'flex', alignItems:'center', gap:10, minWidth:0 }}>
+                  <div style={{ width: 52, height: 52, borderRadius: cfg.photoRadius, overflow:'hidden', background:'rgba(255,255,255,0.08)', flex:'0 0 auto' }}>
+                    {asText(pl?.photoUrl) && cfg.showPhotos ? <img src={asText(pl?.photoUrl)!} alt="" style={{ width:'100%', height:'100%', objectFit: cfg.imageFit as any, objectPosition: cfg.imagePosition }} /> : <div style={{width:'100%',height:'100%',display:'flex',alignItems:'center',justifyContent:'center',fontWeight:cfg.headingWeight}}>{formatJersey(pl?.jerseyNumber)}</div>}
+                  </div>
+                  <div style={{ minWidth:0 }}>
+                    <div style={{ fontSize: 20, fontWeight: cfg.playerNameWeight, textTransform:'uppercase', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', fontFamily: cfg.headingFontFamily, color: cfg.headingColor }}>{displayName(pl) || 'Libero'}</div>
+                    <div style={{ fontSize: cfg.bodySize ? Math.max(9, cfg.bodySize - 8) : 12, color: cfg.mutedColor, fontWeight: 700 }}>#{formatJersey(pl?.jerseyNumber)} • LIBERO</div>
+                  </div>
+                </div>
+              )) : <div style={{ fontSize: 14, color: cfg.mutedColor }}>No libero assigned</div>}
+            </div> : null}
+            {cfg.showStaff ? <div style={{ background: cfg.staffPanelBg, border: cfg.cardBorderWidth > 0 ? `${cfg.cardBorderWidth}px solid ${cfg.cardBorder}` : 'none', borderRadius: 12, padding: 10 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 2}px`, color: cfg.mutedColor, textTransform: 'uppercase', marginBottom: 8 }}>Management</div>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(2, minmax(0,1fr))', gap: 8 }}>
+                {staff.length ? staff.map((s, i) => (
+                  <div key={`${s.role}-${i}`} style={{ minWidth:0 }}>
+                    <div style={{ fontSize: 10, fontWeight: 800, letterSpacing:'0.12em', color: cfg.mutedColor, textTransform:'uppercase', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{s.role}</div>
+                    <div style={{ fontSize: 16, fontWeight: cfg.headingWeight, color: cfg.headingColor, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{s.name}</div>
+                  </div>
+                )) : <div style={{ fontSize: 14, color: cfg.mutedColor }}>No staff assigned</div>}
+              </div>
+            </div> : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+  const paddingY = clamp(num(p.contentPadding, SAFE.y), 24, 110);
+  const paddingX = clamp(num(p.contentPadding, SAFE.x), 24, 140);
+  const subtitleLine = cfg.subtitle || subtitleParts.join(' • ');
+  return (
+    <div data-testid="starting-six-both-graphic" style={{ position: 'absolute', inset: 0, width: 1920, height: 1080, overflow: 'hidden', color: cfg.textColor, fontFamily: cfg.fontFamily, background: cfg.bgMode === 'transparent' ? 'transparent' : cfg.bgColor }}>
+      {cfg.showBgImage ? <img src={cfg.bgImage!} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: asText(p.bgImageFit) === 'contain' ? 'contain' : 'cover', objectPosition: asText(p.bgImagePosition) || 'center' }} /> : null}
+      {cfg.bgMode !== 'transparent' || cfg.showBgImage ? <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, rgba(0,0,0,${Math.max(0,cfg.overlayOpacity-0.1)}) 0%, rgba(0,0,0,${cfg.overlayOpacity}) 100%)` }} /> : null}
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 8, background: `linear-gradient(90deg, ${asText(p.teamAColor) || '#38bdf8'}, #ffffff, ${asText(p.teamBColor) || '#c084fc'})` }} />
+      <div style={{ position: 'relative', zIndex: 2, height: '100%', padding: `${paddingY}px ${paddingX}px ${Math.max(20, paddingY - 6)}px`, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24 }}>
+          <div style={{ textAlign: cfg.cardAlign as any }}>
+            <div style={{ fontSize: cfg.bodySize || 18, fontWeight: 800, letterSpacing: `${cfg.headingLetterSpacing ?? 5}px`, color: cfg.mutedColor, textTransform: 'uppercase' }}>{comp}</div>
+            {cfg.showHeading ? <div style={{ marginTop: 4, fontSize: cfg.headingSize || 64, fontWeight: cfg.headingWeight, lineHeight: cfg.lineHeight || 0.9, letterSpacing: cfg.headingLetterSpacing ? `${cfg.headingLetterSpacing}px` : undefined, textTransform: 'uppercase', fontFamily: cfg.headingFontFamily, color: cfg.headingColor }}>{cfg.title}</div> : null}
+            {subtitleLine ? <div style={{ marginTop: 8, fontSize: cfg.bodySize || 22, color: cfg.mutedColor, fontWeight: 600 }}>{subtitleLine}</div> : null}
+          </div>
+          <div style={{ padding: '10px 18px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)', fontSize: cfg.bodySize || 24, fontWeight: 900, letterSpacing: '0.14em', textTransform: 'uppercase', color: cfg.headingColor }}>Set {setNumber}</div>
+        </div>
+        <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
+          <TeamMini team={resolved.home} sideLabel="HOME" align="left" />
+          <TeamMini team={resolved.away} sideLabel="AWAY" align="right" />
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const TEMPLATE_COMPONENTS: Record<string, React.FC<any>> = {
   ...SCENE_COMPONENTS,
   MATCH_INTRO: MatchIntroGraphic,
   TEAM_INTRO: TeamIntroGraphic,
   STARTING_LINEUP: StartingLineupGraphic,
+  STARTING_SIX: StartingSixGraphic,
+  STARTING_SIX_BOTH: StartingSixBothGraphic,
   STARTING_SIX_COURT: StartingSixCourt,
   COURT_LINEUP_BOTH: StartingSixCourtBoth,
   TEAM_SQUAD_PROFILES: TeamSquadProfiles,
@@ -1836,3 +2845,4 @@ export const TEMPLATE_COMPONENTS: Record<string, React.FC<any>> = {
   LEADERBOARD_COMBINED: LeaderboardCombinedGraphic,
   PLAYER_TOP10: PlayerTop10Graphic,
 };
+

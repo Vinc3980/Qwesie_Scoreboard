@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test';
 
+/**
+ * The professional photo Starting Six is the primary cue. The old court
+ * presentation still exists as a legacy cue, so these tests target the new
+ * renderer explicitly (STARTING_SIX / STARTING_SIX_BOTH).
+ */
 const scenarios = [
   'six-full',
   'six-no-photos',
@@ -9,14 +14,15 @@ const scenarios = [
   'six-team-b',
 ];
 
-async function openStartingSix(page: any, scenario: string) {
+async function openStartingSix(page: any, scenario: string, template = 'STARTING_SIX', extra: Record<string, any> = {}) {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addStyleTag({
     content: `*,*::before,*::after{animation-duration:0s !important;animation-delay:0s !important;transition-duration:0s !important;transition-delay:0s !important;scroll-behavior:auto !important;caret-color:transparent !important;}`,
   });
-  const qs = new URLSearchParams({ preview: '1', template: 'starting-six-court', scenario });
+  const qs = new URLSearchParams({ preview: '1', template, scenario, ...extra });
   await page.goto(`/broadcast/preview/graphics?${qs.toString()}`, { waitUntil: 'networkidle' });
-  await expect(page.getByTestId('starting-six-court')).toBeVisible({ timeout: 15000 });
+  const testId = template === 'STARTING_SIX_BOTH' ? 'starting-six-both-graphic' : 'starting-six-graphic';
+  await expect(page.getByTestId(testId)).toBeVisible({ timeout: 15000 });
   await page.evaluate(async () => {
     // @ts-ignore
     if (document.fonts?.ready) await document.fonts.ready;
@@ -24,52 +30,96 @@ async function openStartingSix(page: any, scenario: string) {
   await page.waitForTimeout(450);
 }
 
-for (const scenario of scenarios) {
-  test(`starting six ${scenario}`, async ({ page }, testInfo) => {
-    // Pixel baselines are captured on the broadcast workstation (Windows) at
-    // 1920x1080. CI runs Linux and uses the DOM assertions below instead.
-    test.skip(!!process.env.CI, 'Visual baselines are captured locally; CI runs DOM assertions.');
-    test.skip(testInfo.project.name !== 'chromium-1920x1080', 'Baseline is the 1920x1080 broadcast frame.');
-    await openStartingSix(page, scenario);
-    await expect(page).toHaveScreenshot(`starting-six-${scenario}.png`, {
-      fullPage: false,
-      animations: 'disabled',
+// Screenshot baselines are refreshed explicitly on the broadcast workstation.
+test.describe('Starting Six visual baselines', () => {
+  for (const scenario of scenarios) {
+    test(`starting six ${scenario}`, async ({ page }, testInfo) => {
+      test.skip(process.env.STARTING_SIX_VISUALS !== '1', 'Set STARTING_SIX_VISUALS=1 to compare/refresh baselines.');
+      test.skip(testInfo.project.name !== 'chromium-1920x1080', 'Baseline is the 1920x1080 broadcast frame.');
+      await openStartingSix(page, scenario);
+      await expect(page).toHaveScreenshot(`starting-six-${scenario}.png`, {
+        fullPage: false,
+        animations: 'disabled',
+      });
     });
-  });
-}
-
-test('starting six uses the canonical P4 P3 P2 over P5 P6 P1 court mapping', async ({ page }) => {
-  await openStartingSix(page, 'six-full');
-  const slots = await page.locator('[data-testid="starting-six-court"] [data-pos]').evaluateAll((nodes) =>
-    nodes.map((node) => {
-      const rect = node.getBoundingClientRect();
-      return { pos: node.getAttribute('data-pos'), left: rect.left, top: rect.top };
-    }),
-  );
-  const byPos = Object.fromEntries(slots.map((slot) => [slot.pos, slot]));
-  expect(Object.keys(byPos).sort()).toEqual(['P1', 'P2', 'P3', 'P4', 'P5', 'P6']);
-  expect(byPos.P4.left).toBeLessThan(byPos.P3.left);
-  expect(byPos.P3.left).toBeLessThan(byPos.P2.left);
-  expect(byPos.P5.left).toBeLessThan(byPos.P6.left);
-  expect(byPos.P6.left).toBeLessThan(byPos.P1.left);
-  expect(byPos.P4.top).toBeLessThan(byPos.P5.top);
-  expect(byPos.P3.top).toBeLessThan(byPos.P6.top);
-  expect(byPos.P2.top).toBeLessThan(byPos.P1.top);
+  }
 });
 
-test('starting six shows coach, libero and competition logo for full data', async ({ page }) => {
+test('renders six photo cards with jersey, full name and position', async ({ page }) => {
   await openStartingSix(page, 'six-full');
-  const root = page.getByTestId('starting-six-court');
-  await expect(root.getByText('HEAD COACH', { exact: false })).toBeVisible();
-  await expect(root.getByText('LIBERO', { exact: true }).first()).toBeVisible();
-  await expect(root.getByAltText('GREATER ACCRA VOLLEYBALL LEAGUE')).toBeVisible();
+  const root = page.getByTestId('starting-six-graphic');
+  const cards = root.getByTestId('starting-six-player');
+  await expect(cards).toHaveCount(6);
+  await expect(cards.filter({ hasText: 'Kwesi Mensah' })).toBeVisible();
+  await expect(cards.filter({ hasText: 'Kwesi Mensah' })).toContainText('OH');
+  await expect(cards.filter({ hasText: 'Kwesi Mensah' })).toContainText('04');
+  await expect(root.getByText('ELWAK WINGS', { exact: false })).toBeVisible();
+  await expect(root.getByText('Set 3', { exact: true })).toBeVisible();
 });
 
-test('starting six hides the coach without leaving a gap and supports two liberos', async ({ page }) => {
+test('shows the libero separately from the rotational six', async ({ page }) => {
+  await openStartingSix(page, 'six-full');
+  const root = page.getByTestId('starting-six-graphic');
+  await expect(root.getByTestId('starting-six-libero')).toHaveCount(2);
+  await expect(root.getByTestId('starting-six-libero').first()).toContainText('Akosua Boateng');
+  // The libero must not occupy one of the six rotational cards.
+  await expect(root.getByTestId('starting-six-player').filter({ hasText: 'Akosua Boateng' })).toHaveCount(0);
+});
+
+test('shows manager, assistant manager and coaching staff', async ({ page }) => {
+  await openStartingSix(page, 'six-full');
+  const root = page.getByTestId('starting-six-graphic');
+  await expect(root.getByTestId('starting-six-staff').filter({ hasText: 'Nana Adjei' })).toBeVisible();
+  await expect(root.getByTestId('starting-six-staff').filter({ hasText: 'Yaa Frimpong' })).toBeVisible();
+  await expect(root.getByTestId('starting-six-staff').filter({ hasText: 'Kwame Osei' })).toBeVisible();
+  await expect(root.getByTestId('starting-six-staff').filter({ hasText: 'Abena Nyarko' })).toBeVisible();
+});
+
+test('set 1 keeps its historical six; later sets inherit the bench substitution', async ({ page }) => {
+  const payload = JSON.stringify({ setNumber: 1, team: 'A', mode: 'home' });
+  await openStartingSix(page, 'six-full', 'STARTING_SIX', { payload });
+  const setOne = page.getByTestId('starting-six-graphic');
+  await expect(setOne.getByTestId('starting-six-player').filter({ hasText: 'Nana Owusu' })).toBeVisible();
+  await expect(setOne.getByTestId('starting-six-player').filter({ hasText: 'Daniel Ofori' })).toHaveCount(0);
+
+  await openStartingSix(page, 'six-full', 'STARTING_SIX', { payload: JSON.stringify({ setNumber: 3, team: 'A', mode: 'home' }) });
+  const setThree = page.getByTestId('starting-six-graphic');
+  await expect(setThree.getByTestId('starting-six-player').filter({ hasText: 'Daniel Ofori' })).toBeVisible();
+  await expect(setThree.getByTestId('starting-six-player').filter({ hasText: 'Nana Owusu' })).toHaveCount(0);
+});
+
+test('away-only mode renders the away team', async ({ page }) => {
+  await openStartingSix(page, 'six-team-b', 'STARTING_SIX', { payload: JSON.stringify({ team: 'B', mode: 'away', setNumber: 4 }) });
+  const root = page.getByTestId('starting-six-graphic');
+  await expect(root.getByText('GHANA NAVY', { exact: false })).toBeVisible();
+  await expect(root.getByText('Set 4', { exact: true })).toBeVisible();
+  await expect(root.getByTestId('starting-six-player').filter({ hasText: 'Joseph Tetteh' })).toBeVisible();
+});
+
+test('combined mode renders both teams with six players each and no duplicate team panels', async ({ page }) => {
+  await openStartingSix(page, 'six-both', 'STARTING_SIX_BOTH');
+  const root = page.getByTestId('starting-six-both-graphic');
+  await expect(root.getByTestId('starting-six-player')).toHaveCount(12);
+  const teams = root.getByTestId('starting-six-team');
+  await expect(teams).toHaveCount(2);
+  await expect(teams.nth(0)).toContainText('ELWAK WINGS');
+  await expect(teams.nth(1)).toContainText('GHANA NAVY');
+  await expect(root.getByText('Set 3', { exact: true })).toBeVisible();
+});
+
+test('long names truncate without overlapping the next card', async ({ page }) => {
+  await openStartingSix(page, 'six-long-names');
+  const cards = page.getByTestId('starting-six-graphic').getByTestId('starting-six-player');
+  await expect(cards.filter({ hasText: 'Kwesi Adjei-Mensah' })).toBeVisible();
+  const boxes = await cards.evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, width: r.width })));
+  for (let i = 1; i < boxes.length; i += 1) {
+    expect(boxes[i].left).toBeGreaterThanOrEqual(boxes[i - 1].right - 0.5);
+  }
+});
+
+test('hides the head coach role when it is not set, without leaving an empty panel', async ({ page }) => {
   await openStartingSix(page, 'six-no-coach');
-  const root = page.getByTestId('starting-six-court');
-  await expect(root.getByText('HEAD COACH', { exact: false })).toHaveCount(0);
-
-  await openStartingSix(page, 'six-two-liberos');
-  await expect(page.getByTestId('starting-six-court').getByText('LIBEROS', { exact: false })).toBeVisible();
+  const root = page.getByTestId('starting-six-graphic');
+  await expect(root.getByTestId('starting-six-staff').filter({ hasText: 'Head Coach' })).toHaveCount(0);
+  await expect(root.getByText('Team Management & Staff')).toBeVisible();
 });

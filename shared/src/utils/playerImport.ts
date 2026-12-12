@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const PLAYER_POSITIONS = ['OH', 'MB', 'S', 'OPP', 'L', 'DS'] as const;
 export type PlayerPosition = typeof PLAYER_POSITIONS[number];
 
-export const PLAYER_IMPORT_HEADERS = ['teamCode', 'firstName', 'lastName', 'displayName', 'jerseyNumber', 'position', 'isCaptain', 'isLibero', 'heightCm', 'dateOfBirth', 'photoUrl', 'id'] as const;
+export const PLAYER_IMPORT_HEADERS = ['teamCode', 'firstName', 'lastName', 'displayName', 'localName', 'jerseyNumber', 'position', 'isCaptain', 'isLibero', 'heightCm', 'dateOfBirth', 'photoUrl', 'id'] as const;
 
 /** Canonical fields an imported column can be mapped onto. */
 export const PLAYER_IMPORT_TARGET_FIELDS = [
@@ -15,6 +15,7 @@ export const PLAYER_IMPORT_TARGET_FIELDS = [
   { value: 'lastName', label: 'Last name' },
   { value: 'name', label: 'Full name (split automatically)' },
   { value: 'displayName', label: 'Display name' },
+  { value: 'localName', label: 'Local-language name' },
   { value: 'jerseyNumber', label: 'Jersey number' },
   { value: 'position', label: 'Position' },
   { value: 'isCaptain', label: 'Captain' },
@@ -39,6 +40,7 @@ export type PlayerImportRowInput = {
   firstName: string;
   lastName: string;
   displayName?: string;
+  localName?: string | null;
   jerseyNumber: number | null;
   position?: PlayerPosition | null;
   isCaptain?: boolean;
@@ -71,6 +73,7 @@ const HEADER_ALIASES: Record<string, string> = {
   lastname: 'lastName', 'last name': 'lastName', last_name: 'lastName', surname: 'lastName', familyname: 'lastName', 'family name': 'lastName',
   name: 'name', player: 'name', 'player name': 'name', playername: 'name', fullname: 'name', 'full name': 'name', full_name: 'name', athlete: 'name', 'athlete name': 'name',
   displayname: 'displayName', 'display name': 'displayName', display_name: 'displayName',
+  localname: 'localName', 'local name': 'localName', local_name: 'localName', nativename: 'localName', 'native name': 'localName', native_name: 'localName', arabicname: 'localName', 'arabic name': 'localName', 'local-language name': 'localName',
   pos: 'position', position: 'position', role: 'position', 'playing position': 'position',
   team: 'team', teamname: 'team', 'team name': 'team', team_name: 'team', club: 'team', clubname: 'team', 'club name': 'team', side: 'team',
   teamcode: 'teamCode', 'team code': 'teamCode', team_code: 'teamCode', teamshort: 'teamCode', 'team short': 'teamCode', 'short name': 'teamCode', shortname: 'teamCode', code: 'teamCode',
@@ -170,6 +173,7 @@ export function normalizeImportRow(raw: Record<string, string>, rowNumber: numbe
     firstName: String(normalized.firstName ?? '').trim(),
     lastName: String(normalized.lastName ?? '').trim(),
     displayName: String(normalized.displayName ?? '').trim() || undefined,
+    localName: String(normalized.localName ?? '').trim() || undefined,
     jerseyNumber: Number.isFinite(jerseyNumber as number) ? (jerseyNumber as number) : (jerseyRaw === '' || jerseyRaw == null ? null : Number.NaN),
     position,
     isCaptain: captain,
@@ -412,6 +416,7 @@ export const playerImportSchema = z.object({
   firstName: z.string().trim().min(1, 'First name is required'),
   lastName: z.string().trim().min(1, 'Last name is required'),
   displayName: z.string().trim().max(80).optional().nullable(),
+  localName: z.string().trim().max(120).optional().nullable(),
   jerseyNumber: z.number().int('Jersey number must be an integer').min(1, 'Jersey number must be 1-99').max(99, 'Jersey number must be 1-99'),
   position: z.enum(PLAYER_POSITIONS).optional().nullable(),
   isCaptain: z.boolean().optional().default(false),
@@ -437,6 +442,7 @@ export function validatePlayerImportRows(rows: PlayerImportRowInput[], opts?: { 
       firstName: row.firstName,
       lastName: row.lastName,
       displayName: row.displayName || null,
+      localName: row.localName || null,
       jerseyNumber: row.jerseyNumber,
       position: row.position || null,
       isCaptain: !!row.isCaptain,

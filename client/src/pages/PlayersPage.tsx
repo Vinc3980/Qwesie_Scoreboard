@@ -25,7 +25,7 @@ function ageFromDob(dob: any): number | null {
 }
 
 const emptyForm = (teamId = '') => ({
-  teamId, firstName: '', lastName: '', displayName: '', jerseyNumber: '', heightCm: '', dateOfBirth: '',
+  teamId, firstName: '', lastName: '', displayName: '', localName: '', jerseyNumber: '', heightCm: '', dateOfBirth: '',
   position: '', isCaptain: false, isLibero: false,
   photo: null as ImageValue | null,
 });
@@ -45,7 +45,7 @@ export const PlayersPage: React.FC = () => {
   const teamsQ = useQuery({ queryKey: ['teams'], queryFn: teamsApi.list });
   const playersQ = useQuery({ queryKey: ['players', teamFilter], queryFn: () => playersApi.list(teamFilter || undefined) });
   const teams = teamsQ.data || [];
-  const players = (playersQ.data || []).filter((p: any) => `${p.displayName || ''} ${p.firstName || ''} ${p.lastName || ''} ${p.jerseyNumber || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const players = (playersQ.data || []).filter((p: any) => `${p.displayName || ''} ${p.localName || ''} ${p.firstName || ''} ${p.lastName || ''} ${p.jerseyNumber || ''}`.toLowerCase().includes(q.toLowerCase()));
 
   const invalidateRosters = () => {
     qc.invalidateQueries({ queryKey: ['players'] });
@@ -57,6 +57,7 @@ export const PlayersPage: React.FC = () => {
       const payload: any = {
         teamId: form.teamId || null,
         firstName: form.firstName, lastName: form.lastName, displayName: form.displayName || null,
+        localName: form.localName || null,
         jerseyNumber: form.jerseyNumber === '' ? null : Number(form.jerseyNumber),
         heightCm: form.heightCm === '' ? null : Number(form.heightCm),
         dateOfBirth: form.dateOfBirth || null,
@@ -85,6 +86,7 @@ export const PlayersPage: React.FC = () => {
     const dob = p.dateOfBirth ? String(p.dateOfBirth).slice(0, 10) : '';
     setForm({
       teamId: p.teamId || '', firstName: p.firstName || '', lastName: p.lastName || '', displayName: p.displayName || '',
+      localName: p.localName || '',
       jerseyNumber: p.jerseyNumber ?? '', heightCm: p.heightCm ?? '', dateOfBirth: dob, position: p.position || '',
       isCaptain: !!p.isCaptain, isLibero: !!p.isLibero,
       photo: (p.photoKey || p.photoUrl) ? { key: p.photoKey || null, thumbKey: p.thumbKey || null, url: p.photoUrl || null, thumbUrl: p.thumbUrl || p.photoUrl || null } : null,
@@ -403,6 +405,7 @@ export const PlayersPage: React.FC = () => {
               <div className="space-y-3">
                 <div><Label>Team</Label><Select value={form.teamId || ''} onChange={e => setForm({ ...form, teamId: e.target.value })}><option value="">No team</option>{teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></div>
                 <div className="grid grid-cols-2 gap-2"><div><Label>First name</Label><Input value={form.firstName} onChange={e => setForm({ ...form, firstName: e.target.value })} /></div><div><Label>Last name</Label><Input value={form.lastName} onChange={e => setForm({ ...form, lastName: e.target.value })} /></div></div>
+                <div><Label>Local-language name (optional)</Label><Input dir="auto" value={form.localName || ''} onChange={e => setForm({ ...form, localName: e.target.value })} placeholder="e.g. لويس سوسا" /></div>
                 <div className="grid grid-cols-3 gap-2">
                   <div><Label>Jersey #</Label><Input type="number" value={form.jerseyNumber} onChange={e => setForm({ ...form, jerseyNumber: e.target.value })} /></div>
                   <div><Label>Height cm</Label><Input type="number" value={form.heightCm} onChange={e => setForm({ ...form, heightCm: e.target.value })} /></div>

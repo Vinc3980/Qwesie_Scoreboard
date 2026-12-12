@@ -8,7 +8,7 @@ const ok = (res: Response, data: any, message?: string) => res.json({ success: t
 
 const TEAM_FIELDS = [
   'name', 'shortName', 'code', 'city', 'country', 'logoUrl', 'logoKey', 'logoThumbKey',
-  'coachName', 'coachPhotoKey', 'coachPhotoThumbKey', 'assistantCoachName', 'managerName',
+  'coachName', 'coachPhotoKey', 'coachPhotoThumbKey', 'assistantCoachName', 'managerName', 'assistantManagerName', 'staffJson',
   'teamPhotoKey', 'teamPhotoThumbKey', 'primaryColor', 'secondaryColor', 'textColor', 'category',
 ] as const;
 
@@ -29,6 +29,13 @@ function pickTeamData(body: any) {
   const data: any = {};
   for (const k of TEAM_FIELDS) if (b[k] !== undefined) data[k] = b[k] === '' ? null : b[k];
   if (data.category !== undefined) data.category = normalizeCategory(data.category);
+  if (data.staffJson !== undefined) {
+    const rows = Array.isArray(data.staffJson) ? data.staffJson : [];
+    data.staffJson = rows
+      .map((row: any) => ({ role: String(row?.role || '').trim().slice(0, 60), name: String(row?.name || '').trim().slice(0, 120) }))
+      .filter((row: any) => row.role && row.name);
+    if (!data.staffJson.length) data.staffJson = null;
+  }
   if (typeof data.name === 'string') data.name = data.name.trim();
   if (typeof data.shortName === 'string') data.shortName = data.shortName.trim().toUpperCase().slice(0, 4);
   if (typeof data.code === 'string') data.code = data.code.trim();
@@ -148,6 +155,7 @@ export class TeamsController {
             firstName: r.data.firstName,
             lastName: r.data.lastName,
             displayName: r.data.displayName || null,
+            localName: r.data.localName || null,
             jerseyNumber: r.data.jerseyNumber,
             position: r.data.position || null,
             isCaptain: !!r.data.isCaptain,
@@ -246,6 +254,14 @@ export class TeamsController {
       if (data.coachPhotoKey !== undefined && data.coachPhotoKey !== existing.coachPhotoKey) removed.push(existing.coachPhotoKey, existing.coachPhotoThumbKey);
       if (data.teamPhotoKey !== undefined && data.teamPhotoKey !== existing.teamPhotoKey) removed.push(existing.teamPhotoKey, existing.teamPhotoThumbKey);
       if (removed.length) await deleteStoredKeys(removed);
+
+      // Keep an on-air Starting Six graphic in sync with staff, name, colour
+      // and logo edits without requiring the operator to re-take the cue.
+      const broadcastFields = ['name', 'shortName', 'logoUrl', 'logoKey', 'logoThumbKey', 'primaryColor', 'secondaryColor', 'textColor', 'coachName', 'coachPhotoKey', 'assistantCoachName', 'managerName', 'assistantManagerName', 'staffJson', 'teamPhotoKey'];
+      if (broadcastFields.some((field) => (data as any)[field] !== undefined)) {
+        const { refreshStartingSixForTeam } = await import('../services/broadcast.service.js');
+        void refreshStartingSixForTeam(req.params.id).catch(() => {});
+      }
 
       ok(res, shapeTeam(team), 'Team updated');
     } catch (e) { next(e); }

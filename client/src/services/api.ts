@@ -443,9 +443,33 @@ export const courtsApi = {
   update: async (id: string, body: any) => (await apiClient.put<ApiResponse<any>>(`/courts/${id}`, body)).data.data,
 };
 
+function mergeTemplatePresetPayload(body: any) {
+  const template = String(body?.template || '').toUpperCase();
+  if (!template || typeof window === 'undefined') return body;
+  try {
+    const raw = window.localStorage.getItem('qwesie.templateDesigner.presets');
+    if (!raw) return body;
+    const presets = JSON.parse(raw);
+    const preset = presets?.[template];
+    const presetPayload = preset?.payload;
+    if (!presetPayload || typeof presetPayload !== 'object' || Array.isArray(presetPayload)) return body;
+    return { ...body, payload: { ...presetPayload, ...(body?.payload || {}) } };
+  } catch {
+    return body;
+  }
+}
+
 export const broadcastApi = {
   getTemplates: async (): Promise<any[]> => {
     const res = await apiClient.get<ApiResponse<any[]>>('/broadcast/templates');
+    return res.data.data;
+  },
+  getTemplatePresets: async (): Promise<any> => {
+    const res = await apiClient.get<ApiResponse<any>>('/broadcast/template-presets');
+    return res.data.data;
+  },
+  setTemplatePresets: async (state: any): Promise<any> => {
+    const res = await apiClient.put<ApiResponse<any>>('/broadcast/template-presets', state);
     return res.data.data;
   },
   getGraphicState: async (matchId: string): Promise<any> => {
@@ -489,11 +513,13 @@ export const broadcastApi = {
     return res.data.data;
   },
   setPreview: async (matchId: string, cue: { template: string | null; payload?: any; duration?: number | null; autoReturn?: boolean }): Promise<any> => {
-    const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/preview`, { cue });
+    const merged = mergeTemplatePresetPayload(cue as any);
+    const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/preview`, { cue: merged });
     return res.data.data;
   },
-  take: async (matchId: string, body?: { transition?: string; duration?: number | null }): Promise<any> => {
-    const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/take`, body || {});
+  take: async (matchId: string, body?: any): Promise<any> => {
+    const merged = mergeTemplatePresetPayload(body || {});
+    const res = await apiClient.post<ApiResponse<any>>(`/broadcast/${matchId}/take`, merged);
     return res.data.data;
   },
   clear: async (matchId: string): Promise<any> => {

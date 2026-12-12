@@ -5,6 +5,7 @@ export * from './types/api.types.js';
 export * from './validation/match.schemas.js';
 export * from './scorebug/theme.js';
 export * from './leaderboard/theme.js';
+export * from './broadcast/templateCustomization.js';
 export * from './brand/brand.js';
 export * from './utils/courtLayout.js';
 export * from './utils/rotation.js';

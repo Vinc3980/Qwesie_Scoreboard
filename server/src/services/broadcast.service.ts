@@ -5,8 +5,10 @@ import { logger } from '../utils/logger.js';
 import { getResolvedScorebugThemeForMatch } from './scorebugTheme.service.js';
 import { getCompetitionStandings } from './standings.service.js';
 import { getPlayerLeaderboard, getPlayerOfTheMatch } from './playerLeaderboard.service.js';
+import { resolveStartingSixPayload } from './lineupResolver.service.js';
+import { mergeActiveTemplatePreset } from './templatePresets.service.js';
 
-export type GraphicTemplateId = 'MATCH_INTRO'|'TEAM_INTRO'|'STARTING_LINEUP'|'STARTING_SIX_COURT'|'COURT_LINEUP_BOTH'|'TEAM_SQUAD_PROFILES'|'TEAM_ROSTER_GRID'|'PLAYER_SPOTLIGHT'|'TEAM_COMPARISON'|'MATCH_STATISTICS'|'SET_RESULT'|'MATCH_MOMENTUM'|'TOP_PERFORMERS'|'FINAL_MATCH_RESULT'|'SET_ANALYSIS'|'PLAYER_LEADERBOARD'|'LEADERBOARD'|'FIXTURES'|'PLAYER_LEADERS'|'PLAYER_LEADERS_GRID'|'LEADERBOARD_COMBINED'|'PLAYER_TOP10'|'SUBSTITUTION'|'SERVER';
+export type GraphicTemplateId = 'MATCH_INTRO'|'TEAM_INTRO'|'STARTING_LINEUP'|'STARTING_SIX'|'STARTING_SIX_BOTH'|'STARTING_SIX_COURT'|'COURT_LINEUP_BOTH'|'TEAM_SQUAD_PROFILES'|'TEAM_ROSTER_GRID'|'PLAYER_SPOTLIGHT'|'TEAM_COMPARISON'|'MATCH_STATISTICS'|'SET_RESULT'|'MATCH_MOMENTUM'|'TOP_PERFORMERS'|'FINAL_MATCH_RESULT'|'SET_ANALYSIS'|'PLAYER_LEADERBOARD'|'LEADERBOARD'|'FIXTURES'|'PLAYER_LEADERS'|'PLAYER_LEADERS_GRID'|'LEADERBOARD_COMBINED'|'PLAYER_TOP10'|'SUBSTITUTION'|'SERVER';
 export type BreakType = 'TEAM_A_TIMEOUT'|'TEAM_B_TIMEOUT'|'BETWEEN_SET'|'TECHNICAL_TIMEOUT'|'MATCH_SUSPENSION'|'NONE';
 
 export type GraphicCue = {
@@ -32,8 +34,10 @@ export const GRAPHIC_TEMPLATES: Array<{ id: GraphicTemplateId; name: string; des
   { id: 'TEAM_SQUAD_PROFILES', name: 'Team Squad Profiles', description: 'Full-screen profile cards, three players at a time.' },
   { id: 'TEAM_ROSTER_GRID', name: 'Team Roster Grid', description: 'Compact roster list with small photos beside names.' },
   { id: 'STARTING_LINEUP', name: 'Starting Lineup', description: 'Starting six/lineup presentation with positions and jersey numbers.' },
-  { id: 'STARTING_SIX_COURT', name: 'Starting Six Court', description: 'Court diagram with photos and numbers for the set being started.' },
-  { id: 'COURT_LINEUP_BOTH', name: 'Starting Six (Both Teams, Court)', description: 'Both teams arranged on court in starting positions for the selected set.' },
+  { id: 'STARTING_SIX', name: 'Starting Six', description: 'Shield-card Starting Six court graphic with net, libero below end line, and captain highlight.' },
+  { id: 'STARTING_SIX_BOTH', name: 'Starting Six (Both Teams)', description: 'Compact two-team shield-card Starting Six on a landscape court with net in the middle and liberos outside end lines.' },
+  { id: 'STARTING_SIX_COURT', name: 'Starting Six Court', description: 'Shield-card Starting Six court graphic (supports legacy wood-court style via design=wood).' },
+  { id: 'COURT_LINEUP_BOTH', name: 'Starting Six (Both Teams, Court)', description: 'Both teams arranged on a landscape court with shield cards and liberos outside each end line.' },
   { id: 'PLAYER_SPOTLIGHT', name: 'Player Spotlight', description: 'Individual player spotlight with contributions and identity.' },
   { id: 'PLAYER_LEADERBOARD', name: 'Player Performance Leaderboard', description: 'Leading scorers, attackers, blockers, servers, defenders and contributions.' },
   { id: 'TEAM_COMPARISON', name: 'Full-screen Team Comparison', description: 'Head-to-head team comparison with detailed statistical breakdown.' },
@@ -58,6 +62,8 @@ const TEMPLATE_TO_SCENE: Record<string, Scene> = {
   MATCH_INTRO: 'BREAK_SLATE',
   TEAM_INTRO: 'LINEUPS',
   STARTING_LINEUP: 'LINEUPS',
+  STARTING_SIX: 'LINEUPS',
+  STARTING_SIX_BOTH: 'LINEUPS',
   STARTING_SIX_COURT: 'LINEUPS',
   TEAM_SQUAD_PROFILES: 'LINEUPS',
   TEAM_ROSTER_GRID: 'LINEUPS',
@@ -431,6 +437,74 @@ async function emitProgram(matchId: string, row: any) {
 // Backward-compat alias used internally by older code paths
 async function emitScene(matchId: string, row: any) { return emitProgram(matchId, row); }
 
+/**
+ * Re-resolve a Starting Six graphic that is already on air (or sitting in
+ * preview) after a set, lineup, substitution, libero or staff change.
+ *
+ * The operator's appearance payload (colours, background, layout) is preserved;
+ * only the resolved match/team/player data is replaced. The active set changes
+ * only when `useCurrentSet` is requested (a set actually started).
+ */
+export async function refreshStartingSixOnAir(matchId: string, opts?: { useCurrentSet?: boolean; setNumber?: number | null }) {
+  const row = await ensureRow(matchId);
+  if (row.lockScene) return null;
+  const payload = { ...(((row.payload as any) || {})) };
+
+  const programTemplate = String(payload.activeTemplate || '').toUpperCase();
+  const previewTemplate = String(payload.previewCue?.template || '').toUpperCase();
+  const refreshProgram = STARTING_SIX_TEMPLATES.has(programTemplate);
+  const refreshPreview = STARTING_SIX_TEMPLATES.has(previewTemplate);
+  if (!refreshProgram && !refreshPreview) return null;
+
+  const nextSet = opts?.useCurrentSet
+    ? Number((await prisma.match.findUnique({ where: { id: matchId }, select: { currentSetNumber: true } }))?.currentSetNumber || 1)
+    : opts?.setNumber != null ? Number(opts.setNumber) : undefined;
+
+  const resolveFor = async (base: Record<string, any>) => {
+    const input = { ...(base || {}) };
+    if (nextSet != null && Number.isFinite(nextSet) && nextSet > 0) input.setNumber = nextSet;
+    return resolveStartingSixPayload(matchId, input);
+  };
+
+  if (refreshProgram) {
+    payload.graphicPayload = await resolveFor(payload.graphicPayload || {});
+  }
+  if (refreshPreview) {
+    const existing = payload.previewCue || {};
+    const resolved = await resolveFor(existing.payload || {});
+    payload.previewCue = {
+      ...existing,
+      payload: resolved,
+      version: Number(existing.version || 0) + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    payload.previewVersion = payload.previewCue.version;
+  }
+
+  const updated = await prisma.broadcastGraphicState.update({
+    where: { id: row.id },
+    data: { payload, version: { increment: 1 } },
+  });
+  const [state] = await Promise.all([
+    emitProgram(matchId, updated),
+    refreshPreview ? emitPreview(matchId, updated) : Promise.resolve(null),
+  ]);
+  return state;
+}
+
+/** Refresh any live match involving a team after staff/identity/photo edits. */
+export async function refreshStartingSixForTeam(teamId: string) {
+  if (!teamId) return;
+  const matches = await prisma.match.findMany({
+    where: {
+      status: 'LIVE' as any,
+      OR: [{ homeTeamId: teamId }, { awayTeamId: teamId }],
+    },
+    select: { id: true },
+  }).catch(() => [] as any[]);
+  await Promise.all(matches.map((m: any) => refreshStartingSixOnAir(m.id).catch(() => null)));
+}
+
 async function readGraphicState(matchId: string) {
   const row = await ensureRow(matchId);
   return graphicStateFromRow(row);
@@ -572,12 +646,31 @@ async function enrichLeagueCuePayload(matchId: string, template: string | null, 
   return out;
 }
 
+const STARTING_SIX_TEMPLATES = new Set(['STARTING_SIX', 'STARTING_SIX_BOTH', 'STARTING_SIX_COURT', 'COURT_LINEUP_BOTH']);
+
+/**
+ * Resolve data-heavy cue payloads on the server so the cue, the preview and
+ * the actual universal output all render the same resolved lineup.
+ */
+async function resolveBroadcastTemplatePayload(matchId: string, template: string | null, payload: any) {
+  if (!template) return payload || {};
+  if (STARTING_SIX_TEMPLATES.has(template)) {
+    return resolveStartingSixPayload(matchId, payload || {}).catch((e: any) => {
+      logger.warn(`Starting Six payload resolution failed for ${matchId}: ${e?.message || e}`);
+      return payload || {};
+    });
+  }
+  return payload || {};
+}
+
 async function applyProgramCue(matchId: string, cueInput: any, opts?: { durationOverride?: number | null; transition?: string | null; preserveRestoreCue?: boolean }) {
   const cue = normalizeCue(cueInput);
   if (opts && opts.durationOverride !== undefined) {
     cue.duration = opts.durationOverride != null && Number(opts.durationOverride) > 0 ? Math.max(1, Math.round(Number(opts.durationOverride))) : null;
   }
-  cue.payload = await enrichLeagueCuePayload(matchId, cue.template, cue.payload || {});
+  const presetPayload = await mergeActiveTemplatePreset(cue.template, cue.payload || {});
+  cue.payload = await enrichLeagueCuePayload(matchId, cue.template, presetPayload);
+  cue.payload = await resolveBroadcastTemplatePayload(matchId, cue.template, cue.payload);
   const prog = cueToProgram(cue);
   const prev = await ensureRow(matchId);
   const prevPayload = (prev.payload as any) || {};
@@ -630,7 +723,9 @@ async function applyProgramCue(matchId: string, cueInput: any, opts?: { duration
 
 export async function setPreviewCue(matchId: string, cueInput: any) {
   const cue = normalizeCue(cueInput);
-  cue.payload = await enrichLeagueCuePayload(matchId, cue.template, cue.payload || {});
+  const presetPayload = await mergeActiveTemplatePreset(cue.template, cue.payload || {});
+  cue.payload = await enrichLeagueCuePayload(matchId, cue.template, presetPayload);
+  cue.payload = await resolveBroadcastTemplatePayload(matchId, cue.template, cue.payload);
   const prev = await ensureRow(matchId);
   const prevPayload = (prev.payload as any) || {};
   const prevVer = Number(prevPayload.previewCue?.version || prevPayload.previewVersion || 0);
@@ -720,6 +815,14 @@ export async function onMatchEventCommitted(matchId: string, eventType: string) 
   const row = await ensureRow(matchId);
   const auto = { ...DEFAULT_AUTO, ...(((row.payload as any)?.autoTriggers)||{}) };
   if (row.lockScene) return;
+
+  if (eventType === 'SET_STARTED' || eventType === 'SUBSTITUTION_RECORDED' || eventType === 'LIBERO_REPLACEMENT' || eventType === 'UNDO') {
+    try {
+      await refreshStartingSixOnAir(matchId, { useCurrentSet: eventType === 'SET_STARTED' });
+    } catch (e) {
+      logger.warn(`Starting Six refresh failed for ${matchId} after ${eventType}: ${(e as Error)?.message || e}`);
+    }
+  }
 
   if (eventType === 'MATCH_STARTED') {
     // When a match goes live, make the match intro ready on-screen so the
@@ -1056,7 +1159,7 @@ export function buildIntroSequenceSteps(input: { teamARosterSize: number; teamBR
       steps.push({ id: `${side}-profiles-${i + 1}`, template: 'TEAM_SQUAD_PROFILES', payload: { team: side, page: i, pageSize }, durationMs: 8000, label: `Team ${side} profiles ${i + 1}/${pages}` });
     }
     steps.push({ id: `${side}-roster`, template: 'TEAM_ROSTER_GRID', payload: { team: side }, durationMs: 8000, label: `Team ${side} roster` });
-    steps.push({ id: `${side}-six`, template: 'STARTING_SIX_COURT', payload: { team: side, setNumber }, durationMs: 8000, label: `Team ${side} starting six` });
+    steps.push({ id: `${side}-six`, template: 'STARTING_SIX', payload: { team: side, side: side === 'A' ? 'HOME' : 'AWAY', setNumber }, durationMs: 8000, label: `Team ${side} starting six` });
   }
   return steps;
 }

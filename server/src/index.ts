@@ -237,6 +237,13 @@ if (serveClient) {
     }));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/uploads') || req.path.startsWith('/socket.io')) return next();
+      // Missing hashed assets must 404, not return index.html. Returning HTML for
+      // a .js/.css request causes "error loading dynamically imported module" and
+      // can poison caches after a deploy. The client auto-reloads on chunk errors.
+      if (/\.[a-z0-9]+$/i.test(req.path)) {
+        res.status(404).type('text/plain').send('Not found');
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache');
       return res.sendFile(path.join(clientDist, 'index.html'));
     });

@@ -7,6 +7,8 @@ const scorer = requireRoles(['ADMIN', 'SCORER']);
 
 // Public reads for overlay outputs (scene/graphic state) and template catalog
 broadcastRouter.get('/templates', BroadcastController.templates);
+broadcastRouter.get('/template-presets', scorer, BroadcastController.getTemplatePresets);
+broadcastRouter.put('/template-presets', scorer, BroadcastController.setTemplatePresets);
 broadcastRouter.get('/:matchId/graphic', BroadcastController.getState);
 broadcastRouter.get('/:matchId/scene', BroadcastController.getScene);
 // Preview is console/operator planning state (not needed by on-air outputs)

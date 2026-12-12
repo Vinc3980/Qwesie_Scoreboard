@@ -117,9 +117,9 @@ describe('intro sequence generation', () => {
       expect(aProfiles[aProfiles.length - 1].payload.page).toBe(c.pagesA - 1);
       expect(steps.some(s => s.template === 'TEAM_ROSTER_GRID' && s.payload.team === 'A')).toBe(true);
       expect(steps.some(s => s.template === 'TEAM_ROSTER_GRID' && s.payload.team === 'B')).toBe(true);
-      expect(steps.some(s => s.template === 'STARTING_SIX_COURT' && s.payload.team === 'A')).toBe(true);
-      expect(steps.some(s => s.template === 'STARTING_SIX_COURT' && s.payload.team === 'B')).toBe(true);
-      expect(steps[steps.length - 1].template).toBe('STARTING_SIX_COURT');
+      expect(steps.some(s => s.template === 'STARTING_SIX' && s.payload.team === 'A')).toBe(true);
+      expect(steps.some(s => s.template === 'STARTING_SIX' && s.payload.team === 'B')).toBe(true);
+      expect(steps[steps.length - 1].template).toBe('STARTING_SIX');
       // last page can have 1-3 players
       const lastA = c.a - (c.pagesA - 1) * 3;
       expect(lastA).toBeGreaterThanOrEqual(1);

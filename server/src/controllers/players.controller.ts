@@ -23,7 +23,7 @@ const ok = (res: Response, data: any, message?: string) => res.json({ success: t
 const fail = (res: Response, status: number, message: string, details?: any) => res.status(status).json({ success: false, error: { message, code: status === 409 ? 'CONFLICT' : status === 400 ? 'VALIDATION_ERROR' : 'ERROR', details }, timestamp: new Date().toISOString() });
 
 const PLAYER_FIELDS = [
-  'teamId', 'firstName', 'lastName', 'displayName', 'jerseyNumber', 'heightCm',
+  'teamId', 'firstName', 'lastName', 'displayName', 'localName', 'jerseyNumber', 'heightCm',
   'photoUrl', 'photoKey', 'thumbKey', 'position', 'isCaptain', 'isLibero', 'dateOfBirth',
 ] as const;
 
@@ -47,6 +47,7 @@ const playerWriteBase = z.object({
   firstName: z.string({ required_error: 'First name is required', invalid_type_error: 'First name is required' }).trim().min(1, 'First name is required'),
   lastName: z.string({ required_error: 'Last name is required', invalid_type_error: 'Last name is required' }).trim().min(1, 'Last name is required'),
   displayName: z.string().trim().max(80).nullable().optional(),
+  localName: z.string().trim().max(120).nullable().optional(),
   jerseyNumber: z.number().int('Jersey number must be an integer').min(1, 'Jersey number must be 1-99').max(99, 'Jersey number must be 1-99').nullable().optional(),
   heightCm: z.number().int().min(100, 'Height must be 100-250 cm').max(250, 'Height must be 100-250 cm').nullable().optional(),
   photoUrl: z.string().nullable().optional(),
@@ -84,6 +85,7 @@ function pickPlayerData(body: any, { partial }: { partial: boolean }) {
   if (typeof raw.firstName === 'string') raw.firstName = raw.firstName.trim();
   if (typeof raw.lastName === 'string') raw.lastName = raw.lastName.trim();
   if (typeof raw.displayName === 'string') raw.displayName = raw.displayName.trim() || null;
+  if (typeof raw.localName === 'string') raw.localName = raw.localName.trim() || null;
   if (typeof raw.position === 'string') raw.position = raw.position.trim().toUpperCase() || null;
 
   const schema = partial ? playerPatchSchema : playerWriteSchema;
@@ -92,6 +94,7 @@ function pickPlayerData(body: any, { partial }: { partial: boolean }) {
   const data: any = { ...parsed.data };
   if (data.dateOfBirth !== undefined) data.dateOfBirth = parseDob(data.dateOfBirth);
   if (data.displayName === '') data.displayName = null;
+  if (data.localName === '') data.localName = null;
   return { error: null, data };
 }
 
@@ -148,6 +151,10 @@ export class PlayersController {
       if (clash) return fail(res, 409, `Jersey number ${clash.jerseyNumber} is already used by ${clash.firstName} ${clash.lastName} in this team`, { field: 'jerseyNumber', clash });
       const player = await prisma.player.update({ where: { id: req.params.id }, data, include: { team: true } as any });
       await deleteStoredKeys([old.photoKey !== player.photoKey ? old.photoKey : null, old.thumbKey !== player.thumbKey ? old.thumbKey : null]);
+      if (player.teamId) {
+        const { refreshStartingSixForTeam } = await import('../services/broadcast.service.js');
+        void refreshStartingSixForTeam(player.teamId).catch(() => {});
+      }
       return ok(res, await shape(player), 'Player updated');
     } catch (e: any) {
       if (e?.code === 'P2002') return fail(res, 409, 'Jersey number must be unique within a team', { field: 'jerseyNumber' });
@@ -279,7 +286,7 @@ export class PlayersController {
         ? await prisma.player.findMany({
             where: { OR: filters },
             select: {
-              id: true, teamId: true, firstName: true, lastName: true, displayName: true,
+              id: true, teamId: true, firstName: true, lastName: true, displayName: true, localName: true,
               jerseyNumber: true, position: true, heightCm: true, dateOfBirth: true,
               isCaptain: true, isLibero: true, photoUrl: true, photoKey: true,
             },
@@ -321,6 +328,7 @@ export class PlayersController {
           firstName: validated.data.firstName,
           lastName: validated.data.lastName,
           displayName: validated.data.displayName || null,
+          localName: validated.data.localName || null,
           jerseyNumber: validated.data.jerseyNumber,
           position: (validated.data.position as any) || null,
           isCaptain: !!validated.data.isCaptain,
@@ -343,6 +351,7 @@ export class PlayersController {
           firstName: data.firstName,
           lastName: data.lastName,
           ...(provided.has('displayName') && hasValue('displayName') ? { displayName: data.displayName } : {}),
+          ...(provided.has('localName') && hasValue('localName') ? { localName: data.localName } : {}),
           ...(data.jerseyNumber != null ? { jerseyNumber: data.jerseyNumber } : {}),
           ...(data.position ? { position: data.position } : {}),
           ...(data.heightCm != null ? { heightCm: data.heightCm } : {}),

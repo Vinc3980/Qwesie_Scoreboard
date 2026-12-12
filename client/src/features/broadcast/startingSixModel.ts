@@ -14,11 +14,46 @@ export const STARTING_SIX_COLORS = {
   themeAccent: '#f59e0b', // dark-theme --app-accent
 } as const;
 
+export const SHIELD_COLORS = {
+  // Spec background: radial-gradient(ellipse at 20% 45%, #094f6b 0%, #053b53 35%, #001f2a 80%)
+  bgTop: '#094f6b',
+  bgMid: '#053b53',
+  bgBottom: '#001f2a',
+  bgBottomRight: '#021d29',
+  // Shield card fill gradient: #0f5a75 top, #03354a 55%, #02263a bottom
+  cardTop: '#0f5a75',
+  cardMid: '#03354a',
+  cardBottom: '#02263a',
+  // Spec accents
+  accentGreen: '#2fbf62',
+  captainGold: '#e6c43a',
+  captainGoldDeep: '#b8921a',
+  // Court
+  courtFloorTop: '#0a4a62',
+  courtFloorBottom: '#053246',
+  courtLine: '#1e84ac',
+  netMesh: 'rgba(120,200,225,0.35)',
+  netFrame: '#0c3b4d',
+  netTape: '#cfe9f2',
+  postDark: '#0b3a52',
+  postLight: '#1b6a8a',
+  text: '#ffffff',
+  muted: '#cfe3ea',
+  labelMuted: '#9fc3d1',
+} as const;
+
 export type StartingSixCourtStyle = 'wood' | 'blue' | 'glass';
 export type StartingSixPlateShape = 'slanted' | 'square';
-export type StartingSixAccentSource = 'team' | 'theme';
+export type StartingSixAccentSource = 'team' | 'theme' | 'brand';
+export type StartingSixDesign = 'shield' | 'wood';
+export type StartingSixCardInfo = 'none' | 'physical' | 'season';
+export type StartingSixAnimationSpeed = 'fast' | 'normal' | 'slow';
 
 export const STARTING_SIX_COURT_STYLES: StartingSixCourtStyle[] = ['wood', 'blue', 'glass'];
+
+export function asDesign(value: unknown): StartingSixDesign {
+  return String(value || '').toLowerCase() === 'wood' ? 'wood' : 'shield';
+}
 
 export function asCourtStyle(value: unknown): StartingSixCourtStyle {
   return STARTING_SIX_COURT_STYLES.includes(value as StartingSixCourtStyle)
@@ -30,8 +65,88 @@ export function asPlateShape(value: unknown): StartingSixPlateShape {
   return value === 'square' ? 'square' : 'slanted';
 }
 
-export function asAccentSource(value: unknown): StartingSixAccentSource {
-  return value === 'theme' ? 'theme' : 'team';
+export function asAccentSource(value: unknown, fallback: StartingSixAccentSource = 'theme'): StartingSixAccentSource {
+  const s = String(value || '').toLowerCase();
+  if (s === 'theme' || s === 'brand' || s === 'team') return s;
+  return fallback;
+}
+
+export function asCardInfo(value: unknown): StartingSixCardInfo {
+  const s = String(value || '').toLowerCase();
+  if (s === 'physical' || s === 'season') return s;
+  return 'none';
+}
+
+export function animationSpeedMultiplier(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.max(0.25, Math.min(3, value));
+  }
+  const s = String(value || '').toLowerCase();
+  if (s === 'fast') return 0.65;
+  if (s === 'slow') return 1.45;
+  return 1;
+}
+
+/** Split full name into first name(s) and surname for stacked card typography. */
+export function splitDisplayName(name?: string | null): { firstName: string; surname: string } {
+  const clean = String(name || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return { firstName: '', surname: '' };
+  const parts = clean.split(' ').filter(Boolean);
+  if (parts.length === 1) return { firstName: '', surname: parts[0] };
+  return {
+    firstName: parts.slice(0, -1).join(' '),
+    surname: parts[parts.length - 1],
+  };
+}
+
+/** True when text contains RTL script characters (Arabic, Hebrew, etc.). */
+export function isRtlText(text?: string | null): boolean {
+  return /[\u0590-\u08FF\uFB1D-\uFDFD\uFE70-\uFEFC]/.test(String(text || ''));
+}
+
+const POSITION_FULL_NAMES: Record<string, string> = {
+  OH: 'Outside hitter',
+  MB: 'Middle blocker',
+  S: 'Setter',
+  OPP: 'Opposite',
+  L: 'Libero',
+  DS: 'Defensive specialist',
+};
+
+export function formatShieldPositionLabel(
+  pos?: number | null,
+  position?: string | null,
+  opts?: { isLibero?: boolean; isDefensiveSpecialist?: boolean },
+): string {
+  if (opts?.isLibero) return 'LIBERO';
+  if (opts?.isDefensiveSpecialist) return 'DEFENSIVE SPECIALIST';
+  const rawPos = String(position || '').trim();
+  const code = rawPos.toUpperCase();
+  const full = POSITION_FULL_NAMES[code] || rawPos;
+  if (pos && pos >= 1 && pos <= 6) {
+    return full ? `P${pos} - ${full}` : `P${pos}`;
+  }
+  return full || '';
+}
+
+export function computeAgeYears(dob?: string | null): number | null {
+  if (!dob) return null;
+  const d = new Date(dob);
+  if (Number.isNaN(d.getTime())) return null;
+  const now = new Date();
+  let age = now.getFullYear() - d.getFullYear();
+  const m = now.getMonth() - d.getMonth();
+  if (m < 0 || (m === 0 && now.getDate() < d.getDate())) age -= 1;
+  return age >= 0 && age <= 100 ? age : null;
+}
+
+export function formatPhysicalInfo(player: any): { heightLabel: string | null; ageLabel: string | null; line: string | null } {
+  const h = Number(player?.heightCm);
+  const heightLabel = Number.isFinite(h) && h > 0 ? `${Math.round(h)} cm` : null;
+  const age = computeAgeYears(player?.dateOfBirth);
+  const ageLabel = age != null ? `${age} yrs` : null;
+  const parts = [heightLabel, ageLabel].filter(Boolean) as string[];
+  return { heightLabel, ageLabel, line: parts.length ? parts.join(' · ') : null };
 }
 
 /** Last whitespace-separated token of a display name, e.g. "K. Mensah" -> "Mensah". */

@@ -34,10 +34,35 @@ type EnrollRow = {
 
 const emptyForm = () => ({
   name: '', shortName: '', code: '', city: '', country: '', category: '',
-  coachName: '', assistantCoachName: '', managerName: '',
+  coachName: '', assistantCoachName: '', managerName: '', assistantManagerName: '',
+  staffText: '',
   logo: null as ImageValue | null, coachPhoto: null as ImageValue | null, teamPhoto: null as ImageValue | null,
   primaryColor: '#0ea5e9', secondaryColor: '#0369a1', textColor: '#ffffff',
 });
+
+function staffLinesFromJson(value: any): string {
+  const rows = Array.isArray(value) ? value : [];
+  return rows
+    .map((row: any) => {
+      const role = String(row?.role || '').trim();
+      const name = String(row?.name || '').trim();
+      return role && name ? `${role} | ${name}` : '';
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+function staffJsonFromLines(value: string): Array<{ role: string; name: string }> {
+  return String(value || '')
+    .split(/\r?\n/)
+    .map((line) => {
+      const [rolePart, ...nameParts] = line.split('|');
+      const role = String(rolePart || '').trim();
+      const name = nameParts.join('|').trim();
+      return role && name ? { role: role.slice(0, 60), name: name.slice(0, 120) } : null;
+    })
+    .filter(Boolean) as Array<{ role: string; name: string }>;
+}
 
 export const TeamEditPage: React.FC = () => {
   const { id } = useParams();
@@ -61,6 +86,7 @@ export const TeamEditPage: React.FC = () => {
     setForm({
       name: t.name || '', shortName: t.shortName || '', code: t.code || '', city: t.city || '', country: t.country || '', category: t.category || '',
       coachName: t.coachName || '', assistantCoachName: t.assistantCoachName || '', managerName: t.managerName || '',
+      assistantManagerName: t.assistantManagerName || '', staffText: staffLinesFromJson(t.staffJson),
       logo: t.logoKey || t.logoUrl ? { key: t.logoKey || null, thumbKey: t.logoThumbKey || null, url: t.logoUrl || null, thumbUrl: t.logoThumbUrl || t.logoUrl || null } : null,
       coachPhoto: t.coachPhotoKey || t.coachPhotoUrl ? { key: t.coachPhotoKey || null, thumbKey: t.coachPhotoThumbKey || null, url: t.coachPhotoUrl || null, thumbUrl: t.coachPhotoThumbUrl || t.coachPhotoUrl || null } : null,
       teamPhoto: t.teamPhotoKey || t.teamPhotoUrl ? { key: t.teamPhotoKey || null, thumbKey: t.teamPhotoThumbKey || null, url: t.teamPhotoUrl || null, thumbUrl: t.teamPhotoThumbUrl || t.teamPhotoUrl || null } : null,
@@ -105,6 +131,8 @@ export const TeamEditPage: React.FC = () => {
         name: form.name, shortName: form.shortName, code: form.code || null, city: form.city || null, country: form.country || null,
         category: form.category,
         coachName: form.coachName || null, assistantCoachName: form.assistantCoachName || null, managerName: form.managerName || null,
+        assistantManagerName: form.assistantManagerName || null,
+        staffJson: staffJsonFromLines(form.staffText),
         logoKey: form.logo?.key || null, logoThumbKey: form.logo?.thumbKey || null, logoUrl: form.logo?.key ? null : (form.logo?.url || null),
         coachPhotoKey: form.coachPhoto?.key || null, coachPhotoThumbKey: form.coachPhoto?.thumbKey || null, coachPhotoUrl: form.coachPhoto?.key ? null : (form.coachPhoto?.url || null),
         teamPhotoKey: form.teamPhoto?.key || null, teamPhotoThumbKey: form.teamPhoto?.thumbKey || null, teamPhotoUrl: form.teamPhoto?.key ? null : (form.teamPhoto?.url || null),
@@ -268,10 +296,21 @@ export const TeamEditPage: React.FC = () => {
           <ImageUpload label="Coach photo" scope="team-coach" aspect={1} previewShape="square" value={form.coachPhoto} onChange={coachPhoto => update({ coachPhoto })} />
           <ImageUpload label="Team photo" scope="team-photo" aspect={16 / 9} previewShape="landscape" value={form.teamPhoto} onChange={teamPhoto => update({ teamPhoto })} />
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div><Label>Coach name</Label><Input value={form.coachName || ''} onChange={e => update({ coachName: e.target.value })} /></div>
           <div><Label>Assistant coach</Label><Input value={form.assistantCoachName || ''} onChange={e => update({ assistantCoachName: e.target.value })} /></div>
           <div><Label>Manager</Label><Input value={form.managerName || ''} onChange={e => update({ managerName: e.target.value })} /></div>
+          <div><Label>Assistant manager</Label><Input value={form.assistantManagerName || ''} onChange={e => update({ assistantManagerName: e.target.value })} /></div>
+        </div>
+        <div>
+          <Label>Other team staff (optional)</Label>
+          <Textarea
+            value={form.staffText || ''}
+            onChange={e => update({ staffText: e.target.value })}
+            placeholder={'One per line, e.g.\nTeam Doctor | Ama Mensah\nStatistician | Kwesi Owusu'}
+            className="h-24 text-xs font-mono"
+          />
+          <p className="text-xs text-fg-subtle mt-1">Only rows with both a role and a name are saved and shown on the Starting Six graphic.</p>
         </div>
       </Section>
 

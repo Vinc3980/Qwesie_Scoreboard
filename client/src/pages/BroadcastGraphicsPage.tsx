@@ -1,11 +1,67 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
+import { templateCustomizationSupport } from '@qwesie/shared';
 import { ScaledStage, ConnectionGuard, OutputErrorBoundary } from '../components/broadcast/index.js';
 import { useOutputStream } from '../hooks/useOutputStream.js';
 import { SCENE_COMPONENTS, TEMPLATE_COMPONENTS } from '../features/broadcast/templates.js';
 import { parseOverlayBg } from '../utils/overlay.js';
 import { previewPortrait, previewSetLineups } from '../utils/previewPortrait.js';
+
+/**
+ * Designer -> live output bridge. The designer iframe sends the structured
+ * customisation payload on same-origin `postMessage`; this lets the preview
+ * update on every control change without reloading (and losing) the iframe.
+ */
+interface DesignerPreviewMessage {
+  type: 'qwesie:template-preview';
+  template: string;
+  payload: Record<string, any>;
+}
+
+const DEFAULT_BACKGROUND = '#06080d';
+
+function hasAppearanceOverride(payload: Record<string, any> | null | undefined): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  return ['bgMode', 'bgColor', 'backgroundColor', 'bgImage', 'overlayColor', 'overlayOpacity', 'fontFamily']
+    .some((key) => payload[key] !== undefined && payload[key] !== '');
+}
+
+/**
+ * Applies the visual tokens that are template-agnostic (background, overlay,
+ * font) to templates that render their own designed palette. Starting Six has
+ * its own richer implementation inside the renderer, so it is excluded.
+ */
+const AppearanceFrame: React.FC<{ payload: Record<string, any>; children: React.ReactNode }> = ({ payload, children }) => {
+  const imageMode = payload.bgMode === 'image' || (!payload.bgMode && !!payload.bgImage);
+  const transparent = payload.bgMode === 'transparent' || payload.backgroundColor === 'transparent';
+  const showImage = imageMode && payload.showBgImage !== false && !!payload.bgImage;
+  const background = transparent ? 'transparent' : (payload.bgColor || payload.backgroundColor || DEFAULT_BACKGROUND);
+  const overlayOpacity = payload.overlayOpacity == null ? null : Math.max(0, Math.min(0.95, Number(payload.overlayOpacity)));
+  return (
+    <div
+      style={{
+        position: 'absolute', inset: 0, width: 1920, height: 1080, overflow: 'hidden',
+        background: typeof background === 'string' ? background : DEFAULT_BACKGROUND,
+        fontFamily: payload.fontFamily || undefined,
+        color: payload.textColor || undefined,
+      }}
+    >
+      {showImage ? (
+        <img
+          src={String(payload.bgImage)}
+          alt=""
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: payload.bgImageFit === 'contain' ? 'contain' : 'cover', objectPosition: payload.bgImagePosition || 'center' }}
+          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+        />
+      ) : null}
+      {overlayOpacity && overlayOpacity > 0 ? (
+        <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, rgba(0,0,0,${Math.max(0, overlayOpacity - 0.12)}) 0%, rgba(0,0,0,${overlayOpacity}) 100%)` }} />
+      ) : null}
+      <div style={{ position: 'relative', width: '100%', height: '100%' }}>{children}</div>
+    </div>
+  );
+};
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const GRAPHIC_TRANSITION = { duration: 0.5, ease: EASE };
@@ -32,6 +88,8 @@ function previewMatch(scenario: string) {
   ];
   const aBench = [
     player('a7', 1, 'Akosua Boateng', 'L', elwak, { isLibero: true }),
+    player('a8', 13, 'Efua Mensah', 'L', elwak, { isLibero: true }),
+    player('a9', 14, 'Daniel Ofori', 'MB', elwak),
   ];
   const bPlayers = [
     player('b1', 3, 'Joseph Tetteh', 'OH', navy, { isCaptain: true }),
@@ -45,6 +103,15 @@ function previewMatch(scenario: string) {
     player('b7', 15, 'Emmanuel Torsu', 'L', navy, { isLibero: true }),
   ];
   const aSets = previewSetLineups(aPlayers);
+  // Demonstrate set-aware inheritance in the sample data: the set 1 bench
+  // substitution of #14 for #5 is carried into every later set, while set 1
+  // itself keeps its historical six.
+  const aSubstitute = aBench.find((p) => p.id === 'a9');
+  const aSetsWithSub = aSubstitute
+    ? aSets.map((set) => (set.setNumber >= 2
+      ? { ...set, slots: set.slots.map((slot: any) => (slot.id === 'a6' ? { ...aSubstitute, rotationPos: slot.rotationPos } : slot)) }
+      : set))
+    : aSets;
   const bSets = previewSetLineups(bPlayers);
   const lineupFor = (sets: any[], setNumber: number) =>
     (sets.find((s) => s.setNumber === setNumber)?.slots || []).slice().sort((a: any, b: any) => a.rotationPos - b.rotationPos);
@@ -61,8 +128,14 @@ function previewMatch(scenario: string) {
         primaryColor: '#0ea5e9', secondaryColor: '#0369a1', textColor: '#fff',
         coachName: 'Kwame Osei', coachPhotoUrl: previewPortrait({ initials: 'KO', label: '', color: elwak, jersey: false }),
         assistantCoachName: 'Abena Nyarko',
+        managerName: 'Nana Adjei',
+        assistantManagerName: 'Yaa Frimpong',
+        staff: [
+          { role: 'Statistician', name: 'Kofi Badu' },
+          { role: 'Physiotherapist', name: 'Esi Danso' },
+        ],
         score: 24, sets: 2, timeouts: 2, timeoutsUsed: 1, timeoutsPerSet: 2,
-        lineup: lineupFor(aSets, 3), bench: aBench, setLineups: aSets,
+        lineup: lineupFor(aSetsWithSub, 3), bench: aBench, setLineups: aSetsWithSub,
         rotationOrder: [1, 2, 3, 4, 5, 6], serverPosition: 1,
         stats: { kill: 18, error: 6, ace: 4, block: 5, dig: 20, assist: 16, side_out: 55, sideout_attempts: 20, sideout_wins: 11 },
       },
@@ -71,6 +144,9 @@ function previewMatch(scenario: string) {
         primaryColor: '#1d4ed8', secondaryColor: '#0f172a', textColor: '#fff',
         coachName: 'Nii Armah', coachPhotoUrl: previewPortrait({ initials: 'NA', label: '', color: navy, jersey: false }),
         assistantCoachName: null,
+        managerName: 'Commodore A. Owusu',
+        assistantManagerName: null,
+        staff: [{ role: 'Analyst', name: 'Selorm Agbeko' }],
         score: 22, sets: 1, timeouts: 2, timeoutsUsed: 0, timeoutsPerSet: 2,
         lineup: lineupFor(bSets, 3), bench: bBench, setLineups: bSets,
         rotationOrder: [1, 2, 3, 4, 5, 6], serverPosition: null,
@@ -121,7 +197,7 @@ function previewMatch(scenario: string) {
     m.teams.A.shortName = 'GAMW';
     m.teams.A.coachName = 'Kwame Osei-Bonsu';
   } else if (scenario === 'six-two-liberos') {
-    const second = player('a8', 13, 'Efua Mensah', 'L', elwak, { isLibero: true });
+    const second = player('a10', 16, 'Adwoa Safo', 'L', elwak, { isLibero: true });
     m.teams.A.bench.push(second);
   } else if (scenario === 'six-no-coach') {
     m.teams.A.coachName = null;
@@ -160,6 +236,8 @@ const TEMPLATE_TO_SCENE: Record<string, string> = {
   MATCH_INTRO: 'BREAK_SLATE',
   TEAM_INTRO: 'LINEUPS',
   STARTING_LINEUP: 'LINEUPS',
+  STARTING_SIX: 'LINEUPS',
+  STARTING_SIX_BOTH: 'LINEUPS',
   STARTING_SIX_COURT: 'LINEUPS',
   COURT_LINEUP_BOTH: 'LINEUPS',
   TEAM_SQUAD_PROFILES: 'LINEUPS',
@@ -189,8 +267,9 @@ const SLUG_TO_TEMPLATE: Record<string, string> = {
   'match-intro': 'MATCH_INTRO',
   'starting-lineup': 'STARTING_LINEUP',
   'lineup': 'STARTING_LINEUP',
+  'starting-six': 'STARTING_SIX',
   'starting-six-court': 'STARTING_SIX_COURT',
-  'starting-six-both': 'COURT_LINEUP_BOTH',
+  'starting-six-both': 'STARTING_SIX_BOTH',
   'court-lineup-both': 'COURT_LINEUP_BOTH',
   'team-squad-profiles': 'TEAM_SQUAD_PROFILES',
   'team-roster-grid': 'TEAM_ROSTER_GRID',
@@ -238,6 +317,26 @@ export const BroadcastGraphicsPage: React.FC = () => {
   const useSampleData = explicitDemo; // sample data only behind explicit demo/scenario/preview id
   const stream = useOutputStream({ matchId: useSampleData ? undefined : matchId, resolveCurrent: !useSampleData && !matchId, clientType: 'graphics', debug });
   const [lastError, setLastError] = useState<string | null>(null);
+  const [designerPreview, setDesignerPreview] = useState<DesignerPreviewMessage | null>(null);
+
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      // Same-origin only: this page renders into OBS/vMix and must not accept
+      // payloads from arbitrary embedded pages.
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as DesignerPreviewMessage | null;
+      if (!data || data.type !== 'qwesie:template-preview') return;
+      const template = String(data.template || '').toUpperCase();
+      if (!template) return;
+      setDesignerPreview({
+        type: 'qwesie:template-preview',
+        template,
+        payload: data.payload && typeof data.payload === 'object' ? data.payload : {},
+      });
+    }
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
   const forcedTemplate = useMemo(() => {
     if (previewParam) return SLUG_TO_TEMPLATE[previewParam.toLowerCase()] || previewParam;
@@ -262,14 +361,22 @@ export const BroadcastGraphicsPage: React.FC = () => {
     const activeScene = forcedScene || sceneParam || 'MATCH_STATS';
     const activeTemplate = forcedTemplate || (activeScene === 'MATCH_STATS' ? 'MATCH_STATISTICS' : activeScene === 'FINAL' ? 'FINAL_MATCH_RESULT' : null);
     const six = scenario.startsWith('six-');
-    const startingSixPayload: any = six ? {
-      team: scenario === 'six-team-b' ? 'B' : 'A',
+    const isStartingSix = ['STARTING_SIX','STARTING_SIX_BOTH','STARTING_SIX_COURT','COURT_LINEUP_BOTH'].includes(String(activeTemplate || '').toUpperCase());
+    let urlPayload: any = {};
+    try {
+      const raw = search.get('payload');
+      if (raw) urlPayload = JSON.parse(raw);
+    } catch { /* ignore */ }
+    const startingSixPayload: any = (six || isStartingSix) ? {
+      team: scenario === 'six-team-b' ? 'B' : (scenario === 'six-both' ? 'BOTH' : 'A'),
+      mode: scenario === 'six-both' ? 'both' : (scenario === 'six-team-b' ? 'away' : 'home'),
       setNumber: scenario === 'six-team-b' ? 4 : 3,
       ...(scenario === 'six-square' ? { plateShape: 'square' } : {}),
       ...(scenario === 'six-blue-court' ? { courtStyle: 'blue' } : {}),
       ...(scenario === 'six-glass-court' ? { courtStyle: 'glass' } : {}),
       ...(scenario === 'six-theme-accent' ? { accentSource: 'theme' } : {}),
-    } : {};
+      ...urlPayload,
+    } : urlPayload;
     const ps: any = {
       matchId: 'preview',
       scene: activeScene,
@@ -284,7 +391,7 @@ export const BroadcastGraphicsPage: React.FC = () => {
       revision: 101,
     };
     return { match: pmatch, scene: ps, live: true, connected: true, revision: 101 };
-  }, [useSampleData, scenario, sceneParam, forcedScene, forcedTemplate]);
+  }, [useSampleData, scenario, sceneParam, forcedScene, forcedTemplate, search]);
 
   const match = useSampleData ? (preview as any)?.match : stream.match;
   const live = useSampleData ? true : stream.live;
@@ -298,7 +405,12 @@ export const BroadcastGraphicsPage: React.FC = () => {
   const serverScene = completed && rawServerScene === 'PLAY' ? 'FINAL' : rawServerScene;
   const activeScene = forcedScene || serverScene;
   const activeTemplate = forcedTemplate || baseScene?.template || (completed && rawServerScene === 'PLAY' ? 'FINAL_MATCH_RESULT' : null);
-  const renderSceneState = { ...(baseScene || {}), scene: activeScene, template: activeTemplate, payload: (baseScene?.payload || {}) };
+  const activeTemplateKey = String(activeTemplate || '').toUpperCase();
+  const designerPayload = designerPreview && designerPreview.template === activeTemplateKey ? designerPreview.payload : null;
+  const scenePayload = designerPayload ?? (baseScene?.payload || {});
+  const renderSceneState = { ...(baseScene || {}), scene: activeScene, template: activeTemplate, payload: scenePayload };
+  const customizationSupport = templateCustomizationSupport(activeTemplateKey);
+  const wrapAppearance = !!activeTemplate && !customizationSupport.startingSix && hasAppearanceOverride(scenePayload);
 
   const dedicated = !!forcedTemplate || !!sceneParam || previewMode;
   const hasGraphic = !!activeTemplate || (activeScene !== 'PLAY' && SCENES_WITH_GRAPHIC.has(activeScene));
@@ -341,7 +453,13 @@ export const BroadcastGraphicsPage: React.FC = () => {
               transition={GRAPHIC_TRANSITION}
               style={{ position: 'absolute', inset: 0, willChange: 'transform, opacity' }}
             >
-              <C match={match} scene={renderSceneState} analytics={null} payload={renderSceneState?.payload || {}} template={activeTemplate} />
+              {wrapAppearance ? (
+                <AppearanceFrame payload={renderSceneState?.payload || {}}>
+                  <C match={match} scene={renderSceneState} analytics={null} payload={renderSceneState?.payload || {}} template={activeTemplate} />
+                </AppearanceFrame>
+              ) : (
+                <C match={match} scene={renderSceneState} analytics={null} payload={renderSceneState?.payload || {}} template={activeTemplate} />
+              )}
             </motion.div>
           ) : (
             <motion.div key="clear" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} style={{ position: 'absolute', inset: 0 }} />

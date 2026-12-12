@@ -18,7 +18,7 @@ vi.mock('../src/services/broadcast.service.js', () => ({ onMatchEventCommitted: 
 vi.mock('../src/services/standings.service.js', () => ({ invalidateStandingsCache: vi.fn() }));
 vi.mock('../src/services/playerLeaderboard.service.js', () => ({ invalidatePlayerLeaderboardCache: vi.fn() }));
 
-const { MatchService } = await import('../src/services/match.service.js');
+const { deriveLiveLineup } = await import('../src/services/lineupResolver.service.js');
 
 const side = 'HOME';
 const setNumber = 1;
@@ -29,7 +29,7 @@ const startSlots = [
 ];
 const playerById = new Map(startSlots.map(p => [p.id, p]));
 
-const derive = (events: any[]) => (MatchService as any).deriveLiveLineup({ startSlots, events, side, setNumber, playerById });
+const derive = (events: any[]) => deriveLiveLineup({ startSlots, events, side, setNumber, playerById });
 const ids = (arr: any[]) => arr.map(p => p?.playerId);
 
 describe('MatchService.deriveLiveLineup (rotation/libero replay)', () => {

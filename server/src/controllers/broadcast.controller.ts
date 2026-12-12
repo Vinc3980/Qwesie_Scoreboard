@@ -13,6 +13,20 @@ export class BroadcastController {
     send(res, GRAPHIC_TEMPLATES);
   }
 
+  static async getTemplatePresets(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const { getTemplatePresetState } = await import('../services/templatePresets.service.js');
+      send(res, await getTemplatePresetState());
+    } catch (e) { next(e); }
+  }
+
+  static async setTemplatePresets(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { setTemplatePresetState } = await import('../services/templatePresets.service.js');
+      send(res, await setTemplatePresetState(req.body || {}), 'Template presets saved');
+    } catch (e) { next(e); }
+  }
+
   static async getState(req: Request, res: Response, next: NextFunction) {
     try {
       const { matchId } = req.params;

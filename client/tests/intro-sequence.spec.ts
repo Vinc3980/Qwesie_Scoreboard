@@ -51,7 +51,7 @@ test.describe('Intro sequence', () => {
 
     idx = 2;
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(/Starting Six/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Starting Six', { exact: true })).toBeVisible({ timeout: 10000 });
 
     idx = 3;
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -59,6 +59,6 @@ test.describe('Intro sequence', () => {
 
     idx = 4;
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(/Starting Six/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Starting Six', { exact: true })).toBeVisible({ timeout: 10000 });
   });
 });
