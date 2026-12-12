@@ -1,4 +1,4 @@
-﻿-- AlterTable
+-- AlterTable
 ALTER TABLE "venues" ADD COLUMN     "default_venue_type" TEXT,
 ADD COLUMN     "name_key" TEXT;
 
