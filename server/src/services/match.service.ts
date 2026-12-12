@@ -1,17 +1,23 @@
 import { prisma, withDbRetry } from '../config/database.js';
 import type { Prisma } from '@prisma/client';
-import { MatchState, MatchStatePatch, MatchEventData, TeamId, MatchSetupInput, MatchInfoInput, MatchStatus, MatchFlags, TeamMatchState, PlayerOnCourt, OnCourtPlayer, SetHistoryItem, MatchRosterEntryInput, MatchReadiness, ReadinessChecklistItem, StartSetInput, applyMatchStatePatch, rotateClockwise, rotateCounterClockwise } from '@qwesie/shared';
+import { MatchState, MatchStatePatch, MatchEventData, TeamId, MatchSetupInput, MatchInfoInput, MatchStatus, MatchFlags, TeamMatchState, PlayerOnCourt, OnCourtPlayer, SetHistoryItem, MatchRosterEntryInput, MatchReadiness, ReadinessChecklistItem, StartSetInput, applyMatchStatePatch } from '@qwesie/shared';
 import { ACTION_STAT_MAP, SCORING_ACTIONS, DEFAULT_TEAMS, DEFAULT_TOURNAMENT, DEFAULT_DIVISION, DEFAULT_COURT, DEFAULT_MATCH_NO, parseBulkPlayerRows } from '@qwesie/shared';
 import { normalizeCourt } from '../utils/court.js';
 import { setCourtOnAir } from '../controllers/court.controller.js';
+import { resolveVenueCourtForMatch } from './venueCourt.service.js';
 import { AppError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { resolveStoredUrl } from '../storage/index.js';
 import { broadcastMatchState, broadcastMatchSnapshot, broadcastMatchStatePatch } from '../sockets/socketManager.js';
-import { onMatchEventCommitted } from './broadcast.service.js';
+import { onMatchEventCommitted, refreshStartingSixOnAir } from './broadcast.service.js';
 import { invalidateStandingsCache } from './standings.service.js';
 import { invalidatePlayerLeaderboardCache } from './playerLeaderboard.service.js';
 import { withMatchWrite, lockMatchRow } from './matchWriteQueue.js';
+import { staffMembers } from '../utils/teamStaff.js';
+import {
+  deriveLiveLineup,
+  ensureLineupInheritedFromPreviousSet,
+} from './lineupResolver.service.js';
 import {
   getCachedMatchState,
   getOrLoadMatchState,
@@ -233,7 +239,27 @@ export class MatchService {
     } else if (data.division !== undefined) {
       update.division = clean(data.division, DEFAULT_DIVISION, 60);
     }
-    if (data.court !== undefined) update.court = clean(data.court, DEFAULT_COURT, 40);
+    // Venue/Court resolution (records + text kept in sync for compatibility)
+    const venueCourtTouched = data.court !== undefined || data.courtId !== undefined || data.venueId !== undefined || data.venueName !== undefined;
+    if (venueCourtTouched) {
+      const resolved = await resolveVenueCourtForMatch(tx, { ...data, rememberVenueCourt: data.rememberVenueCourt === true }, match);
+      if (resolved.venueId !== undefined) {
+        if (resolved.venueId) (update as any).venue = { connect: { id: resolved.venueId } };
+        else (update as any).venue = { disconnect: true };
+      }
+      if (resolved.courtId !== undefined) {
+        if (resolved.courtId) (update as any).courtRef = { connect: { id: resolved.courtId } };
+        else (update as any).courtRef = { disconnect: true };
+      }
+      if (resolved.courtName !== undefined) {
+        const cn = clean(resolved.courtName, '', 120);
+        update.court = cn || null;
+      }
+      // Default venue type from venue record when not explicitly provided.
+      if (data.venueType === undefined && (resolved.venue as any)?.defaultVenueType) {
+        (update as any).venueType = cleanOpt((resolved.venue as any).defaultVenueType, 30) || (update as any).venueType || null;
+      }
+    }
     if (data.venueType !== undefined) (update as any).venueType = cleanOpt(data.venueType, 30) || null;
     if (data.ruleset) (update as any).ruleset = data.ruleset;
     if (data.match_no !== undefined) update.matchNumber = clean(data.match_no, DEFAULT_MATCH_NO, 20);
@@ -619,8 +645,8 @@ export class MatchService {
         tournament: { select: { name: true } },
         tournamentName: true, division: true, divisionId: true,
         divisionRef: { select: { id: true, name: true, category: true, ageGroup: true } },
-        homeTeam: { select: { id: true, name: true, shortName: true, logoKey: true, logoUrl: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
-        awayTeam: { select: { id: true, name: true, shortName: true, logoKey: true, logoUrl: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
+        homeTeam: { select: { id: true, name: true, shortName: true, logoKey: true, logoUrl: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, assistantManagerName: true, staffJson: true, teamPhotoKey: true } },
+        awayTeam: { select: { id: true, name: true, shortName: true, logoKey: true, logoUrl: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, assistantManagerName: true, staffJson: true, teamPhotoKey: true } },
         homeTeamName: true, awayTeamName: true,
         officials: { select: { role: true, fullName: true } },
         sets: { select: { setNumber: true, status: true, homePoints: true, awayPoints: true, winnerSide: true }, orderBy: { setNumber: 'asc' } },
@@ -693,6 +719,8 @@ export class MatchService {
         coachPhotoUrl,
         assistantCoachName: team?.assistantCoachName || null,
         managerName: team?.managerName || null,
+        assistantManagerName: team?.assistantManagerName || null,
+        staff: staffMembers(team),
         teamPhotoUrl,
         roster,
         setLineups: sets,
@@ -914,24 +942,16 @@ export class MatchService {
       await this.bumpRevision(tx, matchId);
     });
     invalidateMatchState(matchId);
+    void refreshStartingSixOnAir(matchId).catch(() => {});
     return this.getMatchState(matchId, { force: true });
   }
 
   static async ensureDefaultLineupForSet(tx: Tx, matchId: string, side: Side, setNumber: number) {
-    if (setNumber <= 1) return;
-    const existing = await tx.startingLineup.findMany({ where: { matchId, side, setNumber } });
-    if (existing.length) return;
-    const prev = await tx.startingLineup.findMany({ where: { matchId, side, setNumber: setNumber - 1 } });
-    if (!prev.length) return;
-    const roster = await tx.matchRoster.findMany({ where: { matchId, side } });
-    const valid = new Set(roster.map((r: any) => r.playerId));
-    const copy = prev.filter((p: any) => valid.has(p.playerId));
-    if (copy.length !== 6) return;
-    const match = await tx.match.findUnique({ where: { id: matchId } });
-    const teamId = side === 'HOME' ? match?.homeTeamId : match?.awayTeamId;
-    for (const p of copy) {
-      await tx.startingLineup.create({ data: { matchId, setNumber, side, teamId: teamId || null, playerId: p.playerId, rotationPos: p.rotationPos } });
-    }
+    // Carry the actual six rotational players on court at the end of the
+    // previous set into the next set. This includes substitutions and
+    // rotations but excludes libero replacements (the libero is not one of the
+    // six starting positions). Earlier set rows are never modified.
+    await ensureLineupInheritedFromPreviousSet(tx, matchId, side, setNumber);
   }
 
   // ---------- mutations with idempotency ----------
@@ -1164,7 +1184,7 @@ export class MatchService {
       const startSlots = (lineups as any[]).length
         ? (lineups as any[]).map((l) => ({ id: l.playerId, playerId: l.playerId, jerseyNumber: l.player?.jerseyNumber ?? null, name: l.player?.displayName || `${l.player?.firstName || ''} ${l.player?.lastName || ''}`.trim(), position: l.player?.position || null, isLibero: !!(rosters as any[]).find((r) => String(r.playerId) === String(l.playerId))?.isLibero }))
         : (rosters as any[]).slice(0, 6).map((r) => ({ id: r.playerId, playerId: r.playerId, jerseyNumber: r.jerseyNumber, name: r.player?.displayName || `${r.player?.firstName || ''} ${r.player?.lastName || ''}`.trim(), position: r.player?.position || null, isLibero: !!r.isLibero }));
-      const live = this.deriveLiveLineup({ startSlots, events: currentSetReplayEvents, side, setNumber, playerById });
+      const live = deriveLiveLineup({ startSlots, events: currentSetReplayEvents, side, setNumber, playerById });
       const outIdx = live.findIndex((s) => String(s?.playerId || s?.id || '') === String(playerOutId));
       if (outIdx < 0) throw new AppError('Outgoing player is not currently on court.', 400);
       const inOnCourt = live.some((s) => String(s?.playerId || s?.id || '') === String(playerInId));
@@ -1256,7 +1276,7 @@ export class MatchService {
         const startSlots = (lineups as any[]).length
           ? (lineups as any[]).map((l) => ({ id: l.playerId, playerId: l.playerId, jerseyNumber: l.player?.jerseyNumber ?? null, name: l.player?.displayName || `${l.player?.firstName || ''} ${l.player?.lastName || ''}`.trim(), position: l.player?.position || null, isLibero: !!(rosters as any[]).find((r) => String(r.playerId) === String(l.playerId))?.isLibero }))
           : (rosters as any[]).slice(0, 6).map((r) => ({ id: r.playerId, playerId: r.playerId, jerseyNumber: r.jerseyNumber, name: r.player?.displayName || `${r.player?.firstName || ''} ${r.player?.lastName || ''}`.trim(), position: r.player?.position || null, isLibero: !!r.isLibero }));
-        const live = this.deriveLiveLineup({ startSlots, events: currentSetReplayEvents, side, setNumber, playerById });
+        const live = deriveLiveLineup({ startSlots, events: currentSetReplayEvents, side, setNumber, playerById });
         const outIdx = live.findIndex((s) => String(s?.playerId || s?.id || '') === String(playerOutId));
         if (outIdx < 0) throw new AppError('Outgoing player is not currently on court.', 400);
         const inOnCourt = live.some((s) => String(s?.playerId || s?.id || '') === String(playerInId));
@@ -1358,7 +1378,7 @@ export class MatchService {
     const idem = await this.tx(async (tx) => {
       await lockMatchRow(tx, matchId);
       if (await this.ensureIdempotent(tx, matchId, opts?.clientEventId)) return true;
-      let last = await tx.matchEvent.findFirst({ where: { matchId, isReversal: false, type: { notIn: ['UNDO','NOTE','ROTATION_ADVANCED','LIBERO_REPLACEMENT'] as any } }, orderBy: { sequenceNumber: 'desc' } });
+      let last = await tx.matchEvent.findFirst({ where: { matchId, isReversal: false, type: { notIn: ['UNDO','NOTE','ROTATION_ADVANCED'] as any } }, orderBy: { sequenceNumber: 'desc' } });
       if (!last) last = await tx.matchEvent.findFirst({ where: { matchId, isReversal: false, type: { notIn: ['UNDO','NOTE'] as any } }, orderBy: { sequenceNumber: 'desc' } });
       if (!last) throw new AppError('Nothing to undo', 400);
       if (String(last.type) === 'ROTATION_ADVANCED' && (last.payload as any)?.triggerEventId) {
@@ -2570,161 +2590,6 @@ export class MatchService {
     return state;
   }
 
-  private static buildReversedEventIds(events: any[]): Set<string> {
-    const ids = new Set<string>();
-    for (const ev of events || []) {
-      const t = String(ev?.type || '');
-      if (ev?.isReversal || t === 'UNDO' || t === 'REVERSAL') {
-        const target = ev?.correctsEventId || (ev?.payload as any)?.targetEventId;
-        if (target) ids.add(String(target));
-      }
-    }
-    // A reversed side-out point also reverses its linked rotation.
-    for (const ev of events || []) {
-      const t = String(ev?.type || '');
-      if (t === 'ROTATION_ADVANCED') {
-        const trigger = (ev?.payload as any)?.triggerEventId;
-        if (trigger && ids.has(String(trigger))) ids.add(String(ev.id));
-      }
-    }
-    return ids;
-  }
-
-  private static deriveLiveLineup(args: {
-    startSlots: Array<any | null>;
-    events: any[];
-    side: Side;
-    setNumber: number;
-    playerById: Map<string, any>;
-  }) {
-    const slots: Array<any | null> = [0,1,2,3,4,5].map((i) => {
-      const s = args.startSlots[i];
-      if (!s) return null;
-      const pid = s.playerId || s.id || null;
-      const p = pid ? args.playerById.get(String(pid)) : null;
-      return {
-        pos: i + 1,
-        id: pid || undefined,
-        playerId: pid || null,
-        jerseyNumber: s.jerseyNumber ?? p?.jerseyNumber ?? null,
-        name: s.name || p?.displayName || `${p?.firstName || ''} ${p?.lastName || ''}`.trim() || `#${s.jerseyNumber ?? ''}`,
-        position: s.position ?? p?.position ?? null,
-        isCaptain: !!(s.isCaptain ?? p?.isCaptain),
-        isLibero: !!(s.isLibero ?? p?.isLibero),
-        photoUrl: s.photoUrl ?? p?.photoUrl ?? p?.thumbUrl ?? null,
-        thumbUrl: s.thumbUrl ?? p?.thumbUrl ?? p?.photoUrl ?? null,
-        heightCm: s.heightCm ?? p?.heightCm ?? null,
-        stats: s.stats || {},
-      };
-    });
-
-    const reversed = this.buildReversedEventIds(args.events);
-    const chrono = (args.events || []).filter((ev) => {
-      if (!ev) return false;
-      if (reversed.has(String(ev.id))) return false;
-      const t = String(ev.type || '');
-      if (t === 'UNDO' || t === 'REVERSAL' || t === 'NOTE') return false;
-      if (ev.isReversal) return false;
-      const sn = Number(ev.setNumber ?? (ev.payload as any)?.setNumber ?? args.setNumber);
-      return sn === args.setNumber && String(ev.teamSide || '') === args.side;
-    }).sort((a, b) => Number(a.sequenceNumber || 0) - Number(b.sequenceNumber || 0));
-
-    let liberoOnCourtFor: string | null = null; // playerId replaced by libero
-    for (const ev of chrono) {
-      const type = String(ev.type || '');
-      const payload = (ev.payload || {}) as any;
-      if (type === 'ROTATION_ADVANCED') {
-        const dir = String(payload.direction || 'clockwise');
-        const ids = slots.map((s) => s?.playerId || s?.id || null);
-        const rotated = dir === 'counter-clockwise' ? rotateCounterClockwise(ids) : rotateClockwise(ids);
-        for (let i = 0; i < 6; i += 1) {
-          const pid = rotated[i] ? String(rotated[i]) : null;
-          const existing = slots.find((s) => String(s?.playerId || s?.id || '') === String(pid || ''));
-          const p = pid ? args.playerById.get(pid) : null;
-          slots[i] = pid ? {
-            ...(existing || {}),
-            pos: i + 1,
-            id: pid,
-            playerId: pid,
-            jerseyNumber: existing?.jerseyNumber ?? p?.jerseyNumber ?? null,
-            name: existing?.name || p?.displayName || `${p?.firstName || ''} ${p?.lastName || ''}`.trim() || `#${p?.jerseyNumber ?? ''}`,
-            position: existing?.position ?? p?.position ?? null,
-            isCaptain: !!(existing?.isCaptain ?? p?.isCaptain),
-            isLibero: !!(existing?.isLibero ?? p?.isLibero),
-            photoUrl: existing?.photoUrl ?? p?.photoUrl ?? p?.thumbUrl ?? null,
-            thumbUrl: existing?.thumbUrl ?? p?.thumbUrl ?? p?.photoUrl ?? null,
-            heightCm: existing?.heightCm ?? p?.heightCm ?? null,
-            stats: existing?.stats || {},
-          } : null;
-        }
-        if (liberoOnCourtFor) {
-          // keep libero replacement attached to same court player id if still on court
-          const stillThere = slots.some((s) => String(s?.playerId || s?.id || '') === String(liberoOnCourtFor));
-          if (!stillThere) liberoOnCourtFor = null;
-        }
-      } else if (type === 'SUBSTITUTION_RECORDED') {
-        const outId = payload.playerOutId ? String(payload.playerOutId) : null;
-        const inId = payload.playerInId ? String(payload.playerInId) : null;
-        if (!outId || !inId) continue;
-        const idx = slots.findIndex((s) => String(s?.playerId || s?.id || '') === outId);
-        if (idx < 0) continue;
-        const p = args.playerById.get(inId);
-        const prev = slots[idx] || {};
-        slots[idx] = {
-          ...prev,
-          pos: idx + 1,
-          id: inId,
-          playerId: inId,
-          jerseyNumber: payload.in ? Number(payload.in) || p?.jerseyNumber || null : (p?.jerseyNumber ?? prev.jerseyNumber ?? null),
-          name: p?.displayName || `${p?.firstName || ''} ${p?.lastName || ''}`.trim() || prev.name || `#${payload.in ?? ''}`,
-          position: p?.position ?? prev.position ?? null,
-          isCaptain: !!p?.isCaptain,
-          isLibero: !!p?.isLibero,
-          photoUrl: p?.photoUrl ?? p?.thumbUrl ?? null,
-          thumbUrl: p?.thumbUrl ?? p?.photoUrl ?? null,
-          heightCm: p?.heightCm ?? null,
-          stats: prev.stats || {},
-        };
-        if (liberoOnCourtFor === outId) liberoOnCourtFor = inId;
-      } else if (type === 'LIBERO_REPLACEMENT') {
-        const outId = payload.playerOutId ? String(payload.playerOutId) : null;
-        const inId = payload.playerInId ? String(payload.playerInId) : null;
-        if (!outId || !inId) continue;
-        const idx = slots.findIndex((s) => String(s?.playerId || s?.id || '') === outId);
-        if (idx < 0) continue;
-        const p = args.playerById.get(inId);
-        const prev = slots[idx] || {};
-        if (p?.isLibero || payload.isLibero) liberoOnCourtFor = outId;
-        if (!(p?.isLibero || payload.isLibero) && liberoOnCourtFor === inId) liberoOnCourtFor = null;
-        slots[idx] = {
-          ...prev,
-          pos: idx + 1,
-          id: inId,
-          playerId: inId,
-          jerseyNumber: payload.in ? Number(payload.in) || p?.jerseyNumber || null : (p?.jerseyNumber ?? prev.jerseyNumber ?? null),
-          name: p?.displayName || `${p?.firstName || ''} ${p?.lastName || ''}`.trim() || prev.name || `#${payload.in ?? ''}`,
-          position: p?.position ?? prev.position ?? null,
-          isCaptain: !!p?.isCaptain,
-          isLibero: !!(p?.isLibero || payload.isLibero),
-          photoUrl: p?.photoUrl ?? p?.thumbUrl ?? null,
-          thumbUrl: p?.thumbUrl ?? p?.photoUrl ?? null,
-          heightCm: p?.heightCm ?? null,
-          stats: prev.stats || {},
-        };
-      } else if (type === 'POSITION_SWAPPED') {
-        const a = Number(payload.posA || payload.a || 0);
-        const b = Number(payload.posB || payload.b || 0);
-        if (a >= 1 && a <= 6 && b >= 1 && b <= 6 && a !== b) {
-          const tmp = slots[a - 1];
-          slots[a - 1] = slots[b - 1];
-          slots[b - 1] = tmp;
-        }
-      }
-    }
-
-    return slots.map((s, i) => s ? { ...s, pos: i + 1 } : null);
-  }
-
   private static async buildMatchState(matchId: string): Promise<MatchState> {
     // One round trip, only the columns the state contract needs. Previously
     // this read twice (with a best-effort lineup transaction in between) and
@@ -2742,8 +2607,11 @@ export class MatchService {
         tournamentName: true, division: true, divisionId: true, court: true, venueType: true,
         competitionId: true, tournamentId: true, matchNumber: true, scheduledAt: true,
         startedAt: true, endedAt: true, homeTeamName: true, awayTeamName: true,
-        homeTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
-        awayTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, teamPhotoKey: true } },
+        venueId: true, courtId: true,
+        venue: { select: { id: true, name: true, city: true, defaultVenueType: true } },
+        courtRef: { select: { id: true, name: true, code: true, slug: true, venueId: true } },
+        homeTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, assistantManagerName: true, staffJson: true, teamPhotoKey: true } },
+        awayTeam: { select: { id: true, name: true, shortName: true, logoUrl: true, logoKey: true, logoThumbKey: true, primaryColor: true, secondaryColor: true, textColor: true, coachName: true, coachPhotoKey: true, assistantCoachName: true, managerName: true, assistantManagerName: true, staffJson: true, teamPhotoKey: true } },
         competition: { select: { name: true, category: true, ageGroup: true, logoKey: true, logoThumbKey: true, logoUrl: true } },
         tournament: { select: { name: true } },
         divisionRef: { select: { id: true, name: true, category: true, ageGroup: true } },
@@ -2766,13 +2634,13 @@ export class MatchService {
         rosters: {
           select: {
             side: true, playerId: true, jerseyNumber: true, isCaptain: true, isLibero: true,
-            player: { select: { displayName: true, firstName: true, lastName: true, position: true, jerseyNumber: true, photoKey: true, thumbKey: true, photoUrl: true } },
+            player: { select: { displayName: true, firstName: true, lastName: true, localName: true, heightCm: true, dateOfBirth: true, position: true, jerseyNumber: true, photoKey: true, thumbKey: true, photoUrl: true } },
           },
         },
         lineups: {
           select: {
             side: true, setNumber: true, playerId: true, rotationPos: true,
-            player: { select: { displayName: true, firstName: true, lastName: true, position: true, jerseyNumber: true, photoKey: true, thumbKey: true, photoUrl: true } },
+            player: { select: { displayName: true, firstName: true, lastName: true, localName: true, heightCm: true, dateOfBirth: true, position: true, jerseyNumber: true, photoKey: true, thumbKey: true, photoUrl: true } },
           },
         },
       },
@@ -2825,17 +2693,19 @@ export class MatchService {
       };
       const roster = m.rosters.filter((r: any) => r.side === side).map((r: any) => {
         const photo = resolvePlayerPhoto(r.player);
-        return { id: r.playerId, jerseyNumber: r.jerseyNumber, name: r.player?.displayName || `${r.player?.firstName||''} ${r.player?.lastName||''}`.trim(), position: r.player?.position || null, isCaptain: r.isCaptain, isLibero: r.isLibero, heightCm: r.player?.heightCm ?? null, photoUrl: photo.photoUrl, thumbUrl: photo.thumbUrl, stats: statsFor(r.playerId) };
+        const dob = r.player?.dateOfBirth ? new Date(r.player.dateOfBirth).toISOString().slice(0, 10) : null;
+        return { id: r.playerId, jerseyNumber: r.jerseyNumber, name: r.player?.displayName || `${r.player?.firstName||''} ${r.player?.lastName||''}`.trim(), localName: r.player?.localName || null, position: r.player?.position || null, isCaptain: r.isCaptain, isLibero: r.isLibero, heightCm: r.player?.heightCm ?? null, dateOfBirth: dob, photoUrl: photo.photoUrl, thumbUrl: photo.thumbUrl, stats: statsFor(r.playerId) };
       });
       const startSlots = setLineup.length
         ? setLineup.map((l: any) => {
             const rosterPlayer = roster.find((r: any) => r.id === l.playerId);
             const photo = resolvePlayerPhoto(l.player);
-            return { id: l.playerId, playerId: l.playerId, jerseyNumber: l.player.jerseyNumber ?? rosterPlayer?.jerseyNumber ?? null, name: l.player.displayName || `${l.player.firstName} ${l.player.lastName}`, position: l.player.position, isCaptain: !!rosterPlayer?.isCaptain, isLibero: !!rosterPlayer?.isLibero, heightCm: l.player.heightCm ?? rosterPlayer?.heightCm ?? null, photoUrl: photo.photoUrl || rosterPlayer?.photoUrl || null, thumbUrl: photo.thumbUrl || rosterPlayer?.thumbUrl || null, stats: statsFor(l.playerId) };
+            const dob = l.player?.dateOfBirth ? new Date(l.player.dateOfBirth).toISOString().slice(0, 10) : (rosterPlayer?.dateOfBirth ?? null);
+            return { id: l.playerId, playerId: l.playerId, jerseyNumber: l.player.jerseyNumber ?? rosterPlayer?.jerseyNumber ?? null, name: l.player.displayName || `${l.player.firstName} ${l.player.lastName}`, localName: l.player?.localName ?? rosterPlayer?.localName ?? null, position: l.player.position, isCaptain: !!rosterPlayer?.isCaptain, isLibero: !!rosterPlayer?.isLibero, heightCm: l.player.heightCm ?? rosterPlayer?.heightCm ?? null, dateOfBirth: dob, photoUrl: photo.photoUrl || rosterPlayer?.photoUrl || null, thumbUrl: photo.thumbUrl || rosterPlayer?.thumbUrl || null, stats: statsFor(l.playerId) };
           })
-        : roster.slice(0, 6).map((r: any) => ({ id: r.id, playerId: r.id, jerseyNumber: r.jerseyNumber, name: r.name, position: r.position, isCaptain: r.isCaptain, isLibero: r.isLibero, heightCm: r.heightCm ?? null, photoUrl: r.photoUrl, thumbUrl: r.thumbUrl, stats: r.stats }));
+        : roster.slice(0, 6).map((r: any) => ({ id: r.id, playerId: r.id, jerseyNumber: r.jerseyNumber, name: r.name, localName: r.localName ?? null, position: r.position, isCaptain: r.isCaptain, isLibero: r.isLibero, heightCm: r.heightCm ?? null, dateOfBirth: r.dateOfBirth ?? null, photoUrl: r.photoUrl, thumbUrl: r.thumbUrl, stats: r.stats }));
 
-      const liveSlots = this.deriveLiveLineup({ startSlots, events: currentSetReplayEvents, side, setNumber: Number(m.currentSetNumber || 1), playerById });
+      const liveSlots = deriveLiveLineup({ startSlots, events: currentSetReplayEvents, side, setNumber: Number(m.currentSetNumber || 1), playerById });
       const servingSide = (curSet?.servingSide || m.servingSide || 'HOME') as Side;
       const isServing = servingSide === side;
       const onCourt: OnCourtPlayer[] = liveSlots.map((s: any, i: number) => ({
@@ -2869,10 +2739,12 @@ export class MatchService {
               id: l.playerId,
               jerseyNumber: l.player?.jerseyNumber ?? rosterPlayer?.jerseyNumber ?? null,
               name: l.player?.displayName || `${l.player?.firstName || ''} ${l.player?.lastName || ''}`.trim(),
+              localName: l.player?.localName ?? rosterPlayer?.localName ?? null,
               position: l.player?.position || rosterPlayer?.position || null,
               isCaptain: !!rosterPlayer?.isCaptain,
               isLibero: !!rosterPlayer?.isLibero,
               heightCm: l.player?.heightCm ?? rosterPlayer?.heightCm ?? null,
+              dateOfBirth: l.player?.dateOfBirth ? new Date(l.player.dateOfBirth).toISOString().slice(0, 10) : (rosterPlayer?.dateOfBirth ?? null),
               photoUrl: photo.photoUrl || rosterPlayer?.photoUrl || null,
               thumbUrl: photo.thumbUrl || rosterPlayer?.thumbUrl || null,
             };
@@ -2897,6 +2769,8 @@ export class MatchService {
         coachPhotoUrl: resolveStoredUrl(team?.coachPhotoKey) || null,
         assistantCoachName: team?.assistantCoachName || null,
         managerName: team?.managerName || null,
+        assistantManagerName: team?.assistantManagerName || null,
+        staff: staffMembers(team),
         teamPhotoUrl: resolveStoredUrl(team?.teamPhotoKey) || null,
         score: teamKey === 'A' ? (curSet?.homePoints || 0) : (curSet?.awayPoints || 0),
         sets: teamKey === 'A' ? setsWon.home : setsWon.away,
@@ -2998,6 +2872,10 @@ export class MatchService {
       divisionAgeGroup: (m as any).divisionRef?.ageGroup || null,
       round: (m as any).round || null,
       court: m.court || '',
+      courtId: m.courtId || m.courtRef?.id || null,
+      courtRef: m.courtRef ? { id: m.courtRef.id, name: m.courtRef.name, code: m.courtRef.code || null, slug: m.courtRef.slug || null, venueId: m.courtRef.venueId || null } : null,
+      venueId: m.venueId || m.venue?.id || null,
+      venue: m.venue ? { id: m.venue.id, name: m.venue.name, city: m.venue.city || null, defaultVenueType: (m.venue as any).defaultVenueType || null } : null,
       venueType: (m as any).venueType || null,
       competitionId: m.competitionId || null,
       tournamentId: m.tournamentId || null,

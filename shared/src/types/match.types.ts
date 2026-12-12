@@ -27,6 +27,7 @@ export interface PlayerOnCourt {
   id?: string;
   jerseyNumber?: number | string | null;
   name?: string;
+  localName?: string | null;
   position?: string | null;
   /** Rotation slot 1..6 for per-set lineups. */
   rotationPos?: number | null;
@@ -35,8 +36,18 @@ export interface PlayerOnCourt {
   photoUrl?: string | null;
   thumbUrl?: string | null;
   heightCm?: number | null;
+  dateOfBirth?: string | null;
   /** Per-match player stats (points, kill, ace, block, dig, …) for graphics/MVP. */
   stats?: Record<string, number>;
+  /** Aggregated competition season stats (points, attackPoints, aces, blocks) when available. */
+  seasonStats?: {
+    points: number;
+    attackPoints: number;
+    kills: number;
+    aces: number;
+    blocks: number;
+    matchesPlayed?: number;
+  } | null;
 }
 
 /** Starting six for one set, ordered by rotation position (1..6). */
@@ -51,6 +62,14 @@ export interface OnCourtPlayer extends PlayerOnCourt {
   isServer?: boolean;
 }
 
+/** A non-playing member of team management / coaching staff. */
+export interface TeamStaffMember {
+  role: string;
+  name: string;
+  /** Optional photo URL when the application has one for the role. */
+  photoUrl?: string | null;
+}
+
 export interface TeamMatchState {
   id?: string;
   name: string;
@@ -63,6 +82,9 @@ export interface TeamMatchState {
   coachPhotoUrl?: string | null;
   assistantCoachName?: string | null;
   managerName?: string | null;
+  assistantManagerName?: string | null;
+  /** All available staff with non-empty names, in broadcast order. */
+  staff?: TeamStaffMember[];
   teamPhotoUrl?: string | null;
   score: number;
   sets: number;
@@ -171,6 +193,10 @@ export interface MatchState {
   divisionAgeGroup?: string | null;
   round?: string | null;
   court: string;
+  courtId?: string | null;
+  courtRef?: { id: string; name: string; code?: string | null; slug?: string | null; venueId?: string | null } | null;
+  venueId?: string | null;
+  venue?: { id: string; name: string; city?: string | null; defaultVenueType?: string | null } | null;
   venueType?: string | null;
   competitionId?: string | null;
   tournamentId?: string | null;
@@ -291,8 +317,13 @@ export interface MatchSetupInput {
   tournament?: string; // legacy/display fallback
   division?: string;
   divisionId?: string;
+  venueId?: string | null;
+  venueName?: string;
+  courtId?: string | null;
   court?: string;
   venueType?: VenueType;
+  /** When true (default in UI), typed new venue/court names are persisted as Venue/Court records. */
+  rememberVenueCourt?: boolean;
   match_no?: string;
   match_date?: string; // legacy date-only
   scheduledAt?: string; // full date-time ISO/local accepted by server

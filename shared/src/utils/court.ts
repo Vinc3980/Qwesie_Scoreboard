@@ -1,5 +1,13 @@
+export function normalizeName(name: string | null | undefined): string {
+  return String(name ?? '').trim().replace(/\s+/g, ' ');
+}
+
+export function nameKey(name: string | null | undefined): string {
+  return normalizeName(name).toLowerCase();
+}
+
 export function courtSlug(name: string | null | undefined): string {
-  const raw = String(name ?? '').trim().toLowerCase();
+  const raw = normalizeName(name).toLowerCase();
   if (!raw) return '';
   // Transliterate basic accented latin chars, then slugify.
   const normalized = raw

@@ -88,8 +88,12 @@ export const matchSetupSchema = z.object({
   tournament: z.string().max(120).optional(), // legacy/display
   division: z.string().max(60).optional(),
   divisionId: z.string().optional(),
-  court: z.string().max(40).optional(),
+  venueId: z.string().nullable().optional(),
+  venueName: z.string().max(120).optional(),
+  courtId: z.string().nullable().optional(),
+  court: z.string().max(120).optional(),
   venueType: z.string().max(30).optional(),
+  rememberVenueCourt: z.boolean().optional(),
   match_no: z.string().max(20).optional(),
   match_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD').optional(),
   scheduledAt: z.string().optional(),

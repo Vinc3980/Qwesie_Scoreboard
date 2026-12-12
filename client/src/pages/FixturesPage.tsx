@@ -8,6 +8,7 @@ import { Card, CardHeader, CardTitle } from '../components/ui/Card.js';
 import { Button } from '../components/ui/Button.js';
 import { Select, Label, Input } from '../components/ui/Input.js';
 import { useNotification } from '../contexts/NotificationContext.js';
+import { VenueCourtPicker } from '../components/VenueCourtPicker';
 
 function isoDay(d: Date) { return d.toISOString().slice(0, 10); }
 function rangeFor(preset: string) {
@@ -320,14 +321,12 @@ export const FixturesPage: React.FC = () => {
   );
 };
 
-const InlineAddCourt: React.FC<{ onAdd: (name: string, venueId?: string) => Promise<void>; venues: any[] }> = ({ onAdd, venues }) => {
-  const [name, setName] = useState('');
-  const [venueId, setVenueId] = useState('');
+const InlineAddCourt: React.FC<{ onAdd: (name: string, venueId?: string) => Promise<void>; venues: any[] }> = ({ onAdd }) => {
+  const [val, setVal] = useState({ venueId: null as string | null, venueName: '', courtId: null as string | null, courtName: '', venueType: 'INDOOR', rememberVenueCourt: true });
   return (
-    <div className="flex gap-2 mt-2 items-end flex-wrap">
-      <div><Label>Add court inline</Label><Input value={name} onChange={e => setName(e.target.value)} placeholder="Court name" /></div>
-      <div><Label>Venue</Label><Select value={venueId} onChange={e => setVenueId(e.target.value)}><option value="">No venue</option>{venues.map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select></div>
-      <Button size="sm" variant="outline" onClick={async () => { await onAdd(name, venueId || undefined); setName(''); }}><Plus className="w-4 h-4" />Add court</Button>
+    <div className="mt-2 space-y-2">
+      <VenueCourtPicker value={val} onChange={(next) => setVal(next as any)} showRememberToggle={false} />
+      <Button size="sm" variant="outline" onClick={async () => { if (!val.courtName.trim()) return; await onAdd(val.courtName, val.venueId || undefined); setVal(v => ({ ...v, courtId: null, courtName: '' })); }}><Plus className="w-4 h-4" />Add court</Button>
     </div>
   );
 };

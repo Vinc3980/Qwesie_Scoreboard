@@ -28,19 +28,21 @@ export function courtKey(courtParam: string): string | null {
   return normalizeCourt(courtParam);
 }
 
-async function findMatchForCourt(courtParam: string, statuses: readonly string[], orderBy: any) {
+async function findMatchForCourt(courtParam: string, statuses: readonly string[], orderBy: any, courtIdHint?: string | null) {
   const wanted = await resolveCourtKey(courtParam);
-  if (!wanted) return null;
+  if (!wanted && !courtIdHint) return null;
   const candidates = await prisma.match.findMany({
-    where: { status: { in: statuses as any }, court: { not: null } },
+    where: { status: { in: statuses as any }, OR: [{ court: { not: null } }, { courtId: { not: null } }] as any },
     orderBy,
-    select: { id: true, court: true, status: true, updatedAt: true, matchNumber: true, homeTeamName: true, awayTeamName: true, startedAt: true, scheduledAt: true },
+    select: { id: true, court: true, courtId: true, status: true, updatedAt: true, matchNumber: true, homeTeamName: true, awayTeamName: true, startedAt: true, scheduledAt: true } as any,
     take: 200,
   });
-  // Match by resolved key, and also accept candidates whose own key aliases to wanted.
-  for (const m of candidates) {
-    const mk = await resolveCourtKey(String(m.court || ''));
-    if (mk === wanted) return m;
+  for (const m of candidates as any[]) {
+    if (courtIdHint && m.courtId && m.courtId === courtIdHint) return m;
+    if (wanted) {
+      const mk = await resolveCourtKey(String(m.court || ''));
+      if (mk === wanted) return m;
+    }
   }
   return null;
 }
@@ -90,8 +92,11 @@ export async function getCourtOnAir(courtParam: string) {
 export class CourtController {
   static async activeMatch(req: Request, res: Response, next: NextFunction) {
     try {
-      const court = String(req.params.court || '').trim();
-      if (!court) return void res.status(400).json({ success: false, error: { message: 'court is required' }, timestamp: new Date().toISOString() });
+      const courtRaw = String(req.params.court || '').trim();
+      if (!courtRaw) return void res.status(400).json({ success: false, error: { message: 'court is required' }, timestamp: new Date().toISOString() });
+      const byId = await (prisma as any).court.findFirst({ where: { OR: [{ id: courtRaw }, { slug: courtRaw }] }, select: { id: true, name: true, slug: true } }).catch(() => null);
+      const court = byId?.name || courtRaw;
+      const courtIdHint = byId?.id || null;
 
       const requestedKey = normalizeCourt(court);
       const key = await resolveCourtAlias(requestedKey);
@@ -105,15 +110,15 @@ export class CourtController {
       }
 
       if (!match) {
-        match = await findMatchForCourt(key || court, IN_PLAY, [{ startedAt: 'desc' }, { updatedAt: 'desc' }, { createdAt: 'desc' }]);
+        match = await findMatchForCourt(key || court, IN_PLAY, [{ startedAt: 'desc' }, { updatedAt: 'desc' }, { createdAt: 'desc' }], courtIdHint);
         if (match) source = 'in_play';
       }
       if (!match) {
-        match = await findMatchForCourt(key || court, PRE_MATCH, [{ scheduledAt: 'asc' }, { createdAt: 'asc' }]);
+        match = await findMatchForCourt(key || court, PRE_MATCH, [{ scheduledAt: 'asc' }, { createdAt: 'asc' }], courtIdHint);
         if (match) source = 'pre_match';
       }
       if (!match) {
-        match = await findMatchForCourt(key || court, ['COMPLETED'], [{ endedAt: 'desc' }, { updatedAt: 'desc' }]);
+        match = await findMatchForCourt(key || court, ['COMPLETED'], [{ endedAt: 'desc' }, { updatedAt: 'desc' }], courtIdHint);
         if (match) source = 'completed';
       }
 

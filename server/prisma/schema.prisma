@@ -175,6 +175,10 @@ model Team {
   coachPhotoThumbKey   String?  @map("coach_photo_thumb_key")
   assistantCoachName   String?  @map("assistant_coach_name")
   managerName          String?  @map("manager_name")
+  assistantManagerName String?  @map("assistant_manager_name")
+  /// Additional team staff beyond manager / assistant manager / coaches.
+  /// Stored as [{ role: string, name: string }]; empty roles are never rendered.
+  staffJson            Json?    @map("staff_json")
   teamPhotoKey         String?  @map("team_photo_key")
   teamPhotoThumbKey    String?  @map("team_photo_thumb_key")
   primaryColor         String?  @map("primary_color")
@@ -204,6 +208,7 @@ model Player {
   firstName    String    @map("first_name")
   lastName     String    @map("last_name")
   displayName  String?   @map("display_name")
+  localName    String?   @map("local_name")
   dateOfBirth  DateTime? @map("date_of_birth")
   jerseyNumber Int?      @map("jersey_number")
   heightCm     Int?      @map("height_cm")
@@ -325,20 +330,24 @@ model Tournament {
 }
 
 model Venue {
-  id        String   @id @default(cuid())
-  name      String
-  city      String?
-  country   String?
-  address   String?
-  capacity  Int?
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id              String   @id @default(cuid())
+  name            String
+  /// Normalized name key for case-insensitive / whitespace-insensitive matching.
+  nameKey         String?  @map("name_key")
+  city            String?
+  country         String?
+  address         String?
+  capacity        Int?
+  defaultVenueType String? @map("default_venue_type")
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
   courts  Court[]
   matches Match[]
 
   @@index([name])
+  @@index([nameKey])
   @@map("venues")
 }
 
@@ -347,6 +356,10 @@ model Court {
   venueId   String?  @map("venue_id")
   venue     Venue?   @relation(fields: [venueId], references: [id], onDelete: SetNull)
   name      String
+  /// Normalized name key for case-insensitive matching within a venue.
+  nameKey   String?  @map("name_key")
+  /// Stable slug used for conflict checks / on-air / output URLs.
+  slug      String?  @unique
   code      String?
   surface   String?
   active    Boolean  @default(true)
@@ -358,6 +371,7 @@ model Court {
 
   @@index([venueId, sortOrder])
   @@index([name])
+  @@index([venueId, nameKey])
   @@map("courts")
 }
 

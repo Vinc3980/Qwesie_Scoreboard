@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePollingFallback } from '../hooks/useSocketHealthy.js';
+import { VenueCourtPicker } from '../components/VenueCourtPicker';
 import { useNavigate, useParams, Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronLeft, ChevronRight, Copy, Save, Upload, AlertTriangle, Wand2, Tv, Hash, UserPlus, ClipboardList } from 'lucide-react';
 import { competitionsApi, lineupApi, matchApi, playersApi, rosterApi, systemApi, teamsApi, uploadsApi } from '../services/api.js';
@@ -337,7 +338,7 @@ export const MatchSetupWizardPage: React.FC = () => {
   const [savingRoster, setSavingRoster] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
   const [savingLineup, setSavingLineup] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
   const [createPlayerOpen, setCreatePlayerOpen] = useState<{ side: 'A' | 'B'; rowKey: string; name: string } | null>(null);
-  const [newPlayer, setNewPlayer] = useState<any>({ firstName: '', lastName: '', jerseyNumber: '', position: '', isCaptain: false, isLibero: false, photo: null });
+  const [newPlayer, setNewPlayer] = useState<any>({ firstName: '', lastName: '', localName: '', jerseyNumber: '', position: '', isCaptain: false, isLibero: false, photo: null });
   const [creatingPlayer, setCreatingPlayer] = useState(false);
   const [outputsOpen, setOutputsOpen] = useState(false);
   const [teamHasNoPlayers, setTeamHasNoPlayers] = useState<{ A: boolean; B: boolean }>({ A: false, B: false });
@@ -351,7 +352,9 @@ export const MatchSetupWizardPage: React.FC = () => {
     const bestOfSets = Number(s.bestOfSets || 5);
     const setPoints = Array.isArray(s.setPoints) && s.setPoints.length ? s.setPoints : Array.from({ length: bestOfSets }, (_, i) => ({ points: i + 1 === bestOfSets ? s.finalSetPoints : s.regularSetPoints, minDiff: 2 }));
     return {
-      competitionId: '', tournamentId: '', division: '', divisionId: '', court: String(s.defaultCourt || ''), venueType: 'INDOOR', scheduledAt: '', match_no: '',
+      competitionId: '', tournamentId: '', division: '', divisionId: '',
+      venueId: '', venueName: '', courtId: '', court: String(s.defaultCourt || ''), venueType: 'INDOOR', rememberVenueCourt: true,
+      scheduledAt: '', match_no: '',
       ruleset,
       bestOfSets,
       setsToWin: s.playAllSets ? Math.max(1, Math.ceil((setsToPlay + 1) / 2)) : Math.max(1, Math.ceil(bestOfSets / 2)),
@@ -446,7 +449,13 @@ export const MatchSetupWizardPage: React.FC = () => {
     if (!m) return;
     setForm((f: any) => ({
       ...f,
-      competitionId: m.competitionId || '', tournamentId: m.tournamentId || '', division: m.division || '', divisionId: (m as any).divisionId || '', court: m.court || '', venueType: m.venueType || 'INDOOR',
+      competitionId: m.competitionId || '', tournamentId: m.tournamentId || '', division: m.division || '', divisionId: (m as any).divisionId || '',
+      venueId: m.venueId || m.venue?.id || '',
+      venueName: m.venue?.name || f.venueName || '',
+      courtId: m.courtId || m.courtRef?.id || '',
+      court: m.court || m.courtRef?.name || '',
+      venueType: m.venueType || m.venue?.defaultVenueType || 'INDOOR',
+      rememberVenueCourt: f.rememberVenueCourt !== false,
       scheduledAt: m.scheduledAt ? String(m.scheduledAt).slice(0,16) : (m.match_date ? `${m.match_date}T00:00` : ''),
       match_no: m.match_no || '', ruleset: m.ruleset || f.ruleset, referee1: m.referee1 || '', referee2: m.referee2 || '',
         scorer: (m.officials || []).find((o:any)=>o.role==='SCORER')?.name || '',
@@ -509,12 +518,13 @@ export const MatchSetupWizardPage: React.FC = () => {
 
   const ensureDraft = async (opts?: { skipConflictCheck?: boolean; navigateAfter?: boolean }) => {
     if (matchId) return matchId;
-    if (!opts?.skipConflictCheck && form.court) {
+    const courtCheckKey = form.courtId || form.court;
+    if (!opts?.skipConflictCheck && courtCheckKey) {
       try {
-        const ca = await systemApi.activeCourtMatch(form.court);
+        const ca = await systemApi.activeCourtMatch(courtCheckKey);
         const st = String(ca?.status || '').toUpperCase();
         if (ca?.matchId && ['LIVE','PAUSED','BETWEEN_SETS','SUSPENDED'].includes(st)) {
-          setConflict({ court: String(form.court || '1'), conflict: { id: ca.matchId, court: form.court, status: ca.status, ...(ca.match || {}) }, retry: async () => { await ensureDraft({ skipConflictCheck: true }); } });
+          setConflict({ court: String(form.court || form.venueName || '1'), conflict: { id: ca.matchId, court: form.court, status: ca.status, ...(ca.match || {}) }, retry: async () => { await ensureDraft({ skipConflictCheck: true }); } });
           throw new Error('COURT_CONFLICT_PENDING');
         }
       } catch (e: any) {
@@ -525,7 +535,10 @@ export const MatchSetupWizardPage: React.FC = () => {
     const created = await matchApi.createMatch({
       homeTeamId: form.homeTeamId || undefined, awayTeamId: form.awayTeamId || undefined,
       competitionId: form.competitionId || undefined, tournamentId: form.tournamentId || undefined,
-      division: form.division, divisionId: form.divisionId || undefined, court: form.court, venueType: form.venueType, match_no: form.match_no,
+      division: form.division, divisionId: form.divisionId || undefined,
+      venueId: form.venueId || null, venueName: form.venueName || undefined,
+      courtId: form.courtId || null, court: form.court, venueType: form.venueType, rememberVenueCourt: form.rememberVenueCourt !== false,
+      match_no: form.match_no,
       scheduledAt: form.scheduledAt || undefined, ruleset: form.ruleset,
       confirmSetEnd: form.confirmSetEnd !== false,
       setTransitionMode: form.setTransitionMode || 'MANUAL',
@@ -671,6 +684,7 @@ export const MatchSetupWizardPage: React.FC = () => {
         teamId,
         firstName,
         lastName,
+        localName: String(newPlayer.localName || '').trim() || null,
         jerseyNumber: jersey,
         position: newPlayer.position || undefined,
         isCaptain: !!newPlayer.isCaptain,
@@ -910,17 +924,26 @@ export const MatchSetupWizardPage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div><Label>Competition</Label><Select value={form.competitionId} onChange={e=>setForm({...form, competitionId:e.target.value, divisionId:'', division:''})}><option value="">Select competition (or none)</option>{comps.map((c:any)=><option key={c.id} value={c.id}>{c.name} {c.season?`(${c.season})`:''}{c.category?` · ${categoryLabel(c.category)}`:''}</option>)}</Select></div>
             <div><Label>Division</Label><Select value={form.divisionId || ''} onChange={e=>{ const d=divisions.find((x:any)=>x.id===e.target.value); setForm({...form, divisionId: e.target.value, division: d?.name || ''}); }} disabled={!form.competitionId}><option value="">{form.competitionId ? 'Select division' : 'Select competition first'}</option>{divisions.map((d:any)=><option key={d.id} value={d.id}>{d.name}{d.category?` (${categoryLabel(d.category)})`:''}</option>)}</Select>{targetCategory && <div className="text-[11px] text-fg-muted mt-1">Category: {categoryLabel(targetCategory)}</div>}</div>
-            <div>
-              <Label>Court / Venue</Label>
-              <Input
-                list="court-suggestions"
-                value={form.court}
-                onChange={e=>setForm({...form, court:e.target.value})}
-                placeholder="Court 1"
+            <div className="md:col-span-2">
+              <VenueCourtPicker
+                value={{
+                  venueId: form.venueId || null,
+                  venueName: form.venueName || '',
+                  courtId: form.courtId || null,
+                  courtName: form.court || '',
+                  venueType: form.venueType || 'INDOOR',
+                  rememberVenueCourt: form.rememberVenueCourt !== false,
+                }}
+                onChange={(next) => setForm((f: any) => ({
+                  ...f,
+                  venueId: next.venueId || '',
+                  venueName: next.venueName || '',
+                  courtId: next.courtId || '',
+                  court: next.courtName || '',
+                  venueType: next.venueType || f.venueType || 'INDOOR',
+                  rememberVenueCourt: next.rememberVenueCourt !== false,
+                }))}
               />
-              <datalist id="court-suggestions">
-                {Array.from(new Set((matchesQ.data || []).map((m: any) => String(m.court || '').trim()).filter(Boolean))).sort().map(c => <option key={c} value={c} />)}
-              </datalist>
             </div>
             <div><Label>Venue type</Label><Select value={form.venueType} onChange={e=>setForm({...form, venueType:e.target.value})}><option value="INDOOR">Indoor</option><option value="OUTDOOR">Outdoor</option><option value="BEACH">Beach</option></Select></div>
             <div><Label>Date & time</Label><Input type="datetime-local" value={form.scheduledAt} onChange={e=>setForm({...form, scheduledAt:e.target.value})} /></div>
@@ -1145,7 +1168,7 @@ export const MatchSetupWizardPage: React.FC = () => {
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div><Label>First name</Label><Input value={newPlayer.firstName} onChange={e => setNewPlayer({ ...newPlayer, firstName: e.target.value })} /></div>
-            <div><Label>Last name</Label><Input value={newPlayer.lastName} onChange={e => setNewPlayer({ ...newPlayer, lastName: e.target.value })} /></div>
+            <div><Label>Last name</Label><Input value={newPlayer.lastName} onChange={e => setNewPlayer({ ...newPlayer, lastName: e.target.value })} /></div></div><div><Label>Local-language name (optional)</Label><Input dir="auto" value={newPlayer.localName || ''} onChange={e => setNewPlayer({ ...newPlayer, localName: e.target.value })} placeholder="e.g. لويس سوسا" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Jersey number</Label><Input type="number" value={newPlayer.jerseyNumber} onChange={e => setNewPlayer({ ...newPlayer, jerseyNumber: e.target.value })} /></div>
